@@ -60,6 +60,8 @@ async function createPayInput({
 }
 
 export const split = async (feeRate: number, utxos: UTXO[]) => {
+  // <1000 sat 的 UTXO 可能是 MRC20/Pin 铭文载体，不可参与拆分
+  utxos = utxos.filter((utxo) => utxo.satoshis >= 1000)
   const wallet = await getCurrentWallet(Chain.BTC)
   const btcNetwork = await getBtcNetwork()
   const address = wallet.getAddress()
@@ -103,7 +105,13 @@ export const split = async (feeRate: number, utxos: UTXO[]) => {
 
   let psbt = await buildPsbt(utxos, 0)
 
-  psbt = await buildPsbt(utxos, Math.ceil(psbt.extractTransaction().virtualSize() * feeRate))
+  const fee = Math.ceil(psbt.extractTransaction().virtualSize() * feeRate)
+  // 校验总额足够覆盖 1600 个 1999 sat 输出 + 手续费，且剩余找零不低于 dust
+  if (total.minus(1999 * 1600 + fee).lt(546)) {
+    throw new Error('Not enough balance to split: need at least 1600 outputs x 1999 sats + fee')
+  }
+
+  psbt = await buildPsbt(utxos, fee)
 
   const txId = await broadcastBTCTx(psbt.extractTransaction().toHex())
   return { txId }
@@ -112,6 +120,8 @@ export const split = async (feeRate: number, utxos: UTXO[]) => {
 export const merge = async (feeRate: number, utxos: UTXO[]) => {
   console.log('start merge')
 
+  // <1000 sat 的 UTXO 可能是 MRC20/Pin 铭文载体，合并会销毁其载体身份导致资产索引丢失
+  utxos = utxos.filter((utxo) => utxo.satoshis >= 1000)
   const wallet = await getCurrentWallet(Chain.BTC)
   const btcNetwork = await getBtcNetwork()
   const address = wallet.getAddress()
@@ -143,6 +153,10 @@ export const merge = async (feeRate: number, utxos: UTXO[]) => {
   let psbt = await buildPsbt(utxos, total.minus(546))
 
   let fee = calculateFee(psbt, feeRate)
+
+  if (total.minus(fee).lt(546)) {
+    throw new Error('Not enough balance to merge (dust)')
+  }
 
   psbt = await buildPsbt(utxos, total.minus(fee))
 
