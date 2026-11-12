@@ -8,7 +8,8 @@ interface Storage {
   clear(): Promise<void>
 }
 
-let globalStorage: Storage
+// 按 storageType 分别缓存实例，避免 useStorage('session') 误返回 local 的封装
+const globalStorages: { [key: string]: Storage } = {}
 
 type StorageType = 'local' | 'session' | 'sync'
 
@@ -25,8 +26,8 @@ function getDevStorage(storageType: StorageType) {
 
 // TODO: Implement a real hook, useStorage should be named createStorage
 function useStorage(storageType: StorageType = 'local'): Storage {
-  if (globalStorage) {
-    return globalStorage
+  if (globalStorages[storageType]) {
+    return globalStorages[storageType]
   }
   let storage: {
     get: <T>(key: string) => Promise<T | string | undefined>
@@ -80,7 +81,7 @@ function useStorage(storageType: StorageType = 'local'): Storage {
     }
   }
 
-  globalStorage = {
+  globalStorages[storageType] = {
     async get<T>(key: string, option?: { defaultValue: T }): Promise<T | string | undefined> {
       const value = await storage.get<T>(key)
       if (value === undefined) {
@@ -109,7 +110,7 @@ function useStorage(storageType: StorageType = 'local'): Storage {
     },
   }
 
-  return globalStorage
+  return globalStorages[storageType]
 }
 
 export default useStorage

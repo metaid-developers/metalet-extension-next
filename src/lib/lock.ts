@@ -8,6 +8,8 @@ import { checkPassword, hasPassword, getEncryptedPassword, setTempPassword } fro
 const storage = useStorage()
 
 export async function lock() {
+  // 锁定时清除临时密码（session storage），锁定后所有签名操作必须重新解锁
+  await setTempPassword('')
   await storage.set(LOCK_KEY, true)
   await notifyBg('lock')()
 }
