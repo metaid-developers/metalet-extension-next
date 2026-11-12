@@ -34,3 +34,6 @@ public/content.js
 
 # Keep example file
 !.env.example
+
+# Store upload bundles
+metalet-*.zip

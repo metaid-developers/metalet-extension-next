@@ -1,7 +1,7 @@
 {
   "name": "metalet",
   "private": true,
-  "version": "3.4.28",
+  "version": "3.5.0",
   "type": "module",
   "resolutions": {
     "elliptic": "^6.6.1"

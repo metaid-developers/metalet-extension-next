@@ -1,7 +1,8 @@
 {
   "name": "Metalet",
   "description": "A cross-chain crypto wallet extension",
-  "version": "3.4.28",
+  "version": "3.5.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAj3i1nm8TAUK6JEPDe5986a7MaapYwEpDc9OzzFx0qlI6dhUoIc5BdoyUlcKrl3awuOcn9LisHqT4eZGov+28vgt0xPS9EwRYkYEIfpjpxrKpmydzrwRGM5TaHmFrNBsXn47MsvkoVDvK8B7O/llPU1uQR6y2whp4KzSp0J5tMTgV22tvUoBRjmY/7x8LjwCLGWfUy4B6qcGjYPpR5QHYPtMqrMMgriZzJOm3y/5A2igLPrVuOYULrX/2c5xRSJy7TOfwxSsHTo0qq8CPfd/ouh3MajdAJXIqvIOALqT5a1TSQ24cEmSWGTOCdNpu3M2h+7XQqlxJtBsijtIJ9pNdfwIDAQAB",
   "manifest_version": 3,
   "action": {
     "default_popup": "popup.html",

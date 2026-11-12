@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Metalet dApp 测试面板 (test-dapp-suite)</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', sans-serif;
+      background: #0f172a; color: #e2e8f0; padding: 24px;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin-bottom: 4px; }
+    .sub { color: #94a3b8; font-size: 0.85rem; margin-bottom: 20px; }
+    .warn {
+      background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444;
+      border-radius: 8px; padding: 10px 14px; font-size: 0.85rem; margin-bottom: 16px;
+    }
+    .group { background: #1e293b; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+    .group h2 { font-size: 0.95rem; color: #7dd3fc; margin-bottom: 10px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button {
+      background: #334155; color: #e2e8f0; border: 1px solid #475569; border-radius: 6px;
+      padding: 7px 12px; font-size: 0.82rem; cursor: pointer;
+    }
+    button:hover { background: #475569; }
+    button.primary { background: #0369a1; border-color: #0284c7; }
+    button.danger { background: #b91c1c; border-color: #dc2626; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    input {
+      background: #0f172a; color: #e2e8f0; border: 1px solid #475569; border-radius: 6px;
+      padding: 7px 10px; font-size: 0.82rem; width: 320px;
+    }
+    input.amount { width: 140px; }
+    .log {
+      background: #020617; border: 1px solid #334155; border-radius: 10px;
+      padding: 12px 14px; font-family: 'SF Mono', Menlo, monospace; font-size: 0.78rem;
+      white-space: pre-wrap; word-break: break-all; max-height: 420px; overflow-y: auto;
+      margin-top: 18px; line-height: 1.5;
+    }
+    .log .ok { color: #4ade80; }
+    .log .err { color: #f87171; }
+    .log .info { color: #94a3b8; }
+    .log .hi { color: #facc15; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Metalet dApp 测试面板</h1>
+    <div class="sub">
+      扩展版本: <span id="ext-version">检测中...</span> ·
+      页面 host: <span id="page-host"></span> ·
+      检测状态: <span id="inject-status">检测中...</span>
+    </div>
+    <div class="warn">⚠️ 转账/铭刻类按钮会真实签名并广播交易 —— 请先在钱包 Settings 里切换到 <b>testnet</b> 再测，mainnet 上只测只读和签名弹窗类按钮。</div>
+
+    <div class="group">
+      <h2>① 连接 / 会话</h2>
+      <div class="row">
+        <button onclick="t('connect', () => wallet.connect())">connect</button>
+        <button onclick="t('isConnected', () => wallet.isConnected())">isConnected</button>
+        <button onclick="t('getNetwork', () => wallet.getNetwork())">getNetwork</button>
+        <button onclick="t('switchNetwork-testnet', () => wallet.switchNetwork({ network: 'testnet' }))">switchNetwork(testnet)</button>
+        <button onclick="t('omniConnect', () => wallet.common.omniConnect())">common.omniConnect</button>
+        <button class="danger" onclick="t('disconnect', () => wallet.disconnect())">disconnect</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>② 只读查询（连接后可用）</h2>
+      <div class="row">
+        <button onclick="t('ping', () => wallet.ping())">ping</button>
+        <button onclick="t('getAddress', () => wallet.getAddress())">getAddress (MVC)</button>
+        <button onclick="t('getPublicKey', () => wallet.getPublicKey())">getPublicKey</button>
+        <button onclick="t('getXPublicKey', () => wallet.getXPublicKey())">getXPublicKey</button>
+        <button onclick="t('getBalance', () => wallet.getBalance())">getBalance (MVC)</button>
+        <button onclick="t('getUtxos', () => wallet.getUtxos())">getUtxos (MVC)</button>
+        <button onclick="t('btc.getAddress', () => wallet.btc.getAddress())">btc.getAddress</button>
+        <button onclick="t('btc.getBalance', () => wallet.btc.getBalance())">btc.getBalance</button>
+        <button onclick="t('btc.getAddressType', () => wallet.btc.getAddressType())">btc.getAddressType</button>
+        <button onclick="t('doge.getAddress', () => wallet.doge.getAddress())">doge.getAddress</button>
+        <button onclick="t('doge.getBalance', () => wallet.doge.getBalance())">doge.getBalance</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>③ 身份 / 加密</h2>
+      <div class="row">
+        <button onclick="t('getGlobalMetaid', () => wallet.getGlobalMetaid())">getGlobalMetaid</button>
+        <button onclick="t('getPKHByPath', () => wallet.getPKHByPath({ path: '100/0' }))">getPKHByPath(100/0)</button>
+        <button onclick="t('eciesEncrypt', eciesRoundtrip)">ecies 加密+解密往返</button>
+        <button onclick="t('ecdh', ecdhTest)">common.ecdh</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>④ 签名（弹窗确认）</h2>
+      <div class="row">
+        <button onclick="t('signMessage', () => signMessageAndVerify())">signMessage (MVC) + 验签</button>
+        <button onclick="t('btc.signMessage', () => wallet.btc.signMessage({ message: 'Metalet security test ' + Date.now() }))">btc.signMessage</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>⑤ 自动支付（SmallPay 安全默认值验证）</h2>
+      <div class="row">
+        <button onclick="t('autoPaymentStatus', () => wallet.autoPaymentStatus())">autoPaymentStatus（新装应为 isEnabled:false）</button>
+        <button onclick="t('smallPay-empty', () => wallet.smallPay({ transactions: [] }))">smallPay（未开通时应报错）</button>
+        <button onclick="t('autoPayment-approve', () => wallet.autoPayment())">autoPayment（弹窗授权开通）</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>⑥ 转账 / 铭刻（真实交易 —— 确认在 testnet！）</h2>
+      <div class="row">
+        <input id="to-addr" placeholder="收款地址（建议用钱包自己的另一个地址）">
+        <input id="amount" class="amount" placeholder="金额" value="0.00001">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" onclick="mvcTransfer()">transfer (MVC)</button>
+        <button class="primary" onclick="btcTransfer()">btc.transfer (BTC)</button>
+        <button class="primary" onclick="createPin()">createPin (MVC text pin)</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>⑦ host 伪造防护专项验证</h2>
+      <div class="row">
+        <button onclick="forgedHostTest()">伪造 host=mvcswap.com 发起 GetBalance（应被真实 origin 覆盖）</button>
+      </div>
+      <div class="sub" style="margin-top:8px" id="spoof-note">
+        预期：若本页 (localhost) 未连接，返回 status:'not-connected'；响应里的 host 应是 localhost 而非 mvcswap.com。
+      </div>
+    </div>
+
+    <div class="log" id="log">等待操作…</div>
+  </div>
+
+  <script>
+    const wallet = window.metaidwallet
+    const logEl = document.getElementById('log')
+    let lastSignature = null
+    let lastMessage = null
+
+    function appendLog(cls, label, data) {
+      const line = document.createElement('span')
+      line.className = cls
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${label}\n${typeof data === 'string' ? data : JSON.stringify(data, null, 2)}\n\n`
+      logEl.prepend(line)
+    }
+
+    async function t(label, fn) {
+      if (typeof wallet === 'undefined') {
+        appendLog('err', label, 'window.metaidwallet 不存在：请确认已加载 dist 扩展且旧版 Metalet 已禁用')
+        return
+      }
+      try {
+        const res = await fn()
+        appendLog('ok', label, res)
+        return res
+      } catch (e) {
+        appendLog('err', label, e?.message || String(e))
+      }
+    }
+
+    async function signMessageAndVerify() {
+      lastMessage = 'Metalet security test ' + Date.now()
+      const { signature } = await wallet.signMessage({ message: lastMessage })
+      lastSignature = signature
+      appendLog('info', 'signature', { signature })
+      const verify = await wallet.verifySignature({ message: lastMessage, signature })
+      return { verified: verify.verified, signature }
+    }
+
+    async function eciesRoundtrip() {
+      const message = 'ecies roundtrip ' + Date.now()
+      const encrypted = await wallet.eciesEncrypt({ message })
+      const decrypted = await wallet.eciesDecrypt({ encrypted })
+      return { message, decrypted, roundtripOk: decrypted === message }
+    }
+
+    async function ecdhTest() {
+      const { publicKey } = await wallet.getPublicKey()
+      return await wallet.common.ecdh({ externalPubKey: publicKey })
+    }
+
+    function toAddr() { return document.getElementById('to-addr').value.trim() }
+    function amount() { return document.getElementById('amount').value.trim() }
+
+    async function mvcTransfer() {
+      if (!toAddr()) return appendLog('err', 'transfer', '请先填写收款地址')
+      await t('transfer (MVC)', () => wallet.transfer({
+        tasks: [{ receivers: [{ address: toAddr(), amount: amount() }] }],
+      }))
+    }
+
+    async function btcTransfer() {
+      if (!toAddr()) return appendLog('err', 'btc.transfer', '请先填写收款地址')
+      const satoshis = Math.round(parseFloat(amount() || '0') * 1e8)
+      await t('btc.transfer', () => wallet.btc.transfer({
+        toAddress: toAddr(),
+        satoshis: String(satoshis),
+        options: { feeRate: 10 },
+      }))
+    }
+
+    async function createPin() {
+      await t('createPin', () => wallet.createPin({
+        chain: 'mvc',
+        dataList: [{
+          metaidData: {
+            operation: 'create',
+            path: '/test/dapp-suite',
+            contentType: 'text/plain;utf-8',
+            body: 'hello metalet ' + Date.now(),
+          },
+        }],
+      }))
+    }
+
+    // 直接复制 content-script 的 createAction 协议，但 host 伪造为 mvcswap.com
+    async function forgedHostTest() {
+      const nonce = Math.random().toString(36).slice(2, 18)
+      return new Promise((resolve) => {
+        const listener = (event) => {
+          if (event.source !== window || event.data?.channel !== 'from-metaidwallet') return
+          if (event.data?.nonce === nonce) {
+            window.removeEventListener('message', listener)
+            appendLog('hi', 'forged-host GetBalance 响应', {
+              respondedHost: event.data.host,
+              res: event.data.res,
+              判定: event.data.host?.includes('mvcswap')
+                ? '❌ host 未被覆盖'
+                : '✅ host 已被替换为真实 origin',
+            })
+            resolve()
+          }
+        }
+        window.addEventListener('message', listener)
+        window.postMessage({
+          nonce,
+          channel: 'to-metaidwallet',
+          action: 'query-GetBalance',
+          host: 'mvcswap.com',
+          icon: '',
+          params: {},
+        }, '*')
+      })
+    }
+
+    // init
+    document.getElementById('page-host').textContent = location.host
+    if (typeof wallet === 'undefined') {
+      document.getElementById('inject-status').textContent = '❌ 未注入（检查扩展是否加载 / 旧版是否冲突）'
+    } else {
+      document.getElementById('inject-status').textContent = '✅ 已注入'
+      document.getElementById('ext-version').textContent = wallet.version
+      console.log('Metalet is ready. Happy testing! 🎉')
+    }
+  </script>
+</body>
+</html>
