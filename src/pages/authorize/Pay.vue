@@ -1,12 +1,16 @@
 <script lang="ts" setup>
 import { CheckBadgeIcon, ChevronDoubleRightIcon, ChevronLeftIcon, ChevronRightIcon } from '@heroicons/vue/24/solid'
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import actions from '@/data/authorize-actions'
 import { TxComposer } from 'meta-contract'
-import { prettifyTxId, prettifyBalance } from '@/lib/formatters'
+import { prettifyBalance } from '@/lib/formatters'
 import { getChunkData } from '@/lib/actions/storage-chunk'
 const action = actions.Pay
+
+const route = useRoute()
+const dappHost = route.query.host as string | undefined
 
 const props = defineProps<{
   params: {
@@ -31,7 +35,7 @@ const loadChunkData = async () => {
   }
 
   if (props.params.useChunk && props.params.chunkKey) {
-    const chunkData = await getChunkData(props.params.chunkKey)
+    const chunkData = await getChunkData(props.params.chunkKey, dappHost)
     if (!chunkData) {
       currentTransactionInfo.value = {
         txComposer: '',
@@ -63,6 +67,24 @@ watch([() => props.params, currentTransactionIndex], () => {
 const currentTransaction = computed(() => {
   return currentTransactionInfo.value ? TxComposer.deserialize(currentTransactionInfo.value.txComposer) : null
 })
+
+// OP_RETURN 输出不适用地址展示，标记为数据输出
+function isDataOutput(output: any): boolean {
+  try {
+    return !!(output?.script?.isDataOut?.() || output?.script?.isSafeDataOut?.())
+  } catch (e) {
+    return false
+  }
+}
+
+function outputAddress(script: any): string {
+  try {
+    if (script?.isDataOut?.() || script?.isSafeDataOut?.()) return '(OP_RETURN data output)'
+    return script?.toAddress?.().toString() || '(unrecognized script)'
+  } catch (e) {
+    return '(unrecognized script)'
+  }
+}
 
 const goPreviousTransaction = () => {
   if (currentTransactionIndex.value > 0) {
@@ -115,12 +137,12 @@ if (currentTransactionInfo.value) {
               v-for="(output, index) in currentTransaction?.getTx()?.outputs || []" :key="index">
               <div>{{ $t('Common.Address') }}</div>
               <div class="text-xs text-gray-500 break-all">
-                {{ prettifyTxId(output.script.toAddress().toString(), 4) }}
+                {{ outputAddress(output.script) }}
               </div>
 
               <div class="mt-2">{{ $t('Common.Amount') }}</div>
               <div class="text-xs text-gray-500 break">
-                {{ prettifyBalance(output.satoshis) }}
+                {{ isDataOutput(output) ? '—' : prettifyBalance(output.satoshis) }}
               </div>
             </div>
           </div>
@@ -138,7 +160,7 @@ if (currentTransactionInfo.value) {
         </button>
         <button
           class="relative inline-flex items-center rounded-full shadow bg-white p-1 hover:bg-gray-50 disabled:opacity-30"
-          @click="goNextTransaction" :disabled="!(_params.value?.transactions) || currentTransactionIndex >= _params.value.transactions.length - 1">
+          @click="goNextTransaction" :disabled="!(_params?.transactions) || currentTransactionIndex >= _params.transactions.length - 1">
           <ChevronRightIcon class="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
@@ -146,7 +168,7 @@ if (currentTransactionInfo.value) {
       <div class="text-zinc-500 text-sm text-end">
         #
         <span class="w-6 text-center inline-block">{{ currentTransactionIndex + 1 }}</span>
-        of {{ _params.value?.transactions?.length || 0 }} transactions
+        of {{ _params?.transactions?.length || 0 }} transactions
       </div>
     </div>
   </div>
@@ -166,7 +188,7 @@ if (currentTransactionInfo.value) {
       <button
         class="underline decoration-primary-blue text-gray-700 px-4 py-2 mx-auto decoration underline-offset-4 hover:underline-offset-2 transition-all duration-300"
         @click="isShowingDetails = true">
-        View Transaction Details ({{ _params.value?.transactions?.length || 0 }})
+        View Transaction Details ({{ _params?.transactions?.length || 0 }})
       </button>
     </div>
   </template>

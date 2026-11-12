@@ -5,7 +5,7 @@ import { getCurrentWallet } from '@/lib/wallet'
 import { ref, computed, watch, toRaw } from 'vue'
 import { useBTCRateQuery } from '@/queries/transaction'
 import { Chain, ScriptType, SignType } from '@metalet/utxo-wallet-service'
-import { prettifyTxId, prettifyBalance } from '@/lib/formatters'
+import { prettifyBalance } from '@/lib/formatters'
 import { ChevronDoubleRightIcon, ChevronLeftIcon } from '@heroicons/vue/24/solid'
 
 const isShowingDetails = ref(false)
@@ -70,21 +70,21 @@ watch(
         </button>
       </div>
 
-      <div class="col-span-4 text-center">PSBT Details</div>
+      <div class="col-span-4 text-center">Estimated Transaction Details</div>
     </div>
 
     <!-- detail body -->
     <div class="py-4 grow">
       <div class="label mt-4">{{ $t('Common.FeeRate') }}: {{ currentFeeRate }}</div>
-      <div class="label mt-4">PSBT Structure</div>
+      <div class="label mt-4">Transaction Structure</div>
       <div class="grid grid-cols-11 items-center mt-1">
         <div class="col-span-5 bg-sky-50 border-2 border-sky-300 border-dashed py-2 px-1 rounded-lg">
           <div class="text-center text-sm text-sky-900">Inputs</div>
           <div class="mt-2 space-2 text-xs flex flex-col gap-1">
-            <div class="border-2 border-sky-300 bg-sky-300 rounded p-1" v-for="input in inputs">
+            <div class="border-2 border-sky-300 bg-sky-300 rounded p-1" v-for="(input, index) in inputs" :key="index">
               <div>{{ $t('Common.Address') }}</div>
               <div class="text-xs text-gray-500 break-all">
-                {{ prettifyTxId(input.address, 4) }}
+                {{ input.address }}
               </div>
               <div class="mt-2">{{ $t('Common.Amount') }}</div>
               <div class="text-xs text-gray-500 break">
@@ -101,10 +101,10 @@ watch(
         <div class="col-span-5 bg-teal-50 border-2 border-teal-300 border-dashed py-2 px-1 rounded-lg">
           <div class="text-center text-sm text-teal-900">Outputs</div>
           <div class="mt-2 space-2 text-xs flex flex-col gap-1">
-            <div class="border-2 border-teal-300 bg-teal-100 rounded p-1" v-for="output in outputs">
+            <div class="border-2 border-teal-300 bg-teal-100 rounded p-1" v-for="(output, index) in outputs" :key="index">
               <div>{{ $t('Common.Address') }}</div>
               <div class="text-xs text-gray-500 break-all">
-                {{ prettifyTxId(output.address, 4) }}
+                {{ output.address }}
               </div>
               <div class="mt-2">{{ $t('Common.Amount') }}</div>
               <div class="text-xs text-gray-500 break">
@@ -120,13 +120,25 @@ watch(
   <template v-else>
     <h3 class="text-base">BTC Transfer</h3>
 
+    <!-- main view: always show recipient & amount -->
+    <div class="mt-6 space-y-2">
+      <div class="label">Recipient Address</div>
+      <div class="value break-all">{{ props.params.toAddress }}</div>
+
+      <div class="label mt-4">Amount</div>
+      <div class="value">{{ prettifyBalance(Number(props.params.satoshis), 'BTC') }}</div>
+
+      <div class="label mt-4">{{ $t('Common.FeeRate') }}</div>
+      <div class="value">{{ currentFeeRate ?? '(default)' }}</div>
+    </div>
+
     <!-- a button to view detail -->
     <div class="mt-2 flex items-center justify-center">
       <button
         class="underline decoration-primary-blue text-gray-700 px-4 py-2 mx-auto decoration underline-offset-4 hover:underline-offset-2 transition-all duration-300"
         @click="isShowingDetails = true"
       >
-        View PSBT Details
+        View Estimated Transaction Details
       </button>
     </div>
   </template>

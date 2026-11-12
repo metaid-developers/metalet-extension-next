@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import Copy from '@/components/Copy.vue'
 import actions from '@/data/authorize-actions'
 import { getDogeWallet } from '@/lib/actions/doge/wallet'
-import { Psbt, PsbtTxOutput } from 'bitcoinjs-lib'
+import { Psbt, PsbtTxOutput, Transaction, address as btcjsAddress } from 'bitcoinjs-lib'
 import { getNetwork } from '@/lib/network'
 import { getDogeNetwork } from '@/lib/doge/network'
 import { prettifyTxId, prettifyBalance, prettifyBalanceFixed, calcBalance } from '@/lib/formatters'
@@ -86,19 +86,20 @@ onMounted(async () => {
       if (input.witnessUtxo) {
         value = input.witnessUtxo.value
         try {
-          const { address: fromOutputScript } = require('bitcoinjs-lib')
-          address = fromOutputScript.fromOutputScript(input.witnessUtxo.script, psbtNetwork)
+          address = btcjsAddress.fromOutputScript(input.witnessUtxo.script, psbtNetwork)
         } catch (e) {
           address = 'Unknown'
         }
       } else if (input.nonWitnessUtxo) {
-        const { Transaction } = require('bitcoinjs-lib')
-        const tx = Transaction.fromBuffer(input.nonWitnessUtxo)
-        const output = tx.outs[psbt.txInputs[index].index]
-        value = output.value
         try {
-          const { address: fromOutputScript } = require('bitcoinjs-lib')
-          address = fromOutputScript.fromOutputScript(output.script, psbtNetwork)
+          const tx = Transaction.fromBuffer(input.nonWitnessUtxo)
+          const output = tx.outs[psbt.txInputs[index].index]
+          value = output.value
+          try {
+            address = btcjsAddress.fromOutputScript(output.script, psbtNetwork)
+          } catch (e) {
+            address = 'Unknown'
+          }
         } catch (e) {
           address = 'Unknown'
         }

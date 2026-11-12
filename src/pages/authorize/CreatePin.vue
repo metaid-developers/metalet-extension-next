@@ -63,14 +63,26 @@
             </div>
           </div>
 
-          <div v-if="detail.options?.service" class="flex justify-between text-orange-600">
-            <span>Service Fee:</span>
-            <span class="font-mono text-xs">{{ detail.options.service.satoshis }} sats</span>
+          <div v-if="detail.options?.service" class="flex flex-col text-orange-600">
+            <div class="flex justify-between">
+              <span>Service Fee:</span>
+              <span class="font-mono text-xs">{{ detail.options.service.satoshis }} sats</span>
+            </div>
+            <span class="font-mono text-xs break-all mt-1">→ {{ detail.options.service.address }}</span>
           </div>
 
-          <div v-if="detail.options?.outputs?.length" class="flex justify-between text-purple-600">
-            <span>Extra Outputs:</span>
-            <span class="text-xs">{{ detail.options.outputs.length }} outputs</span>
+          <div v-if="detail.options?.outputs?.length" class="flex flex-col text-purple-600">
+            <div class="flex justify-between">
+              <span>Extra Outputs:</span>
+              <span class="text-xs">{{ detail.options.outputs.length }} outputs</span>
+            </div>
+            <span
+              v-for="(output, outIndex) in detail.options.outputs"
+              :key="outIndex"
+              class="font-mono text-xs break-all mt-1"
+            >
+              → {{ output.address }}: {{ output.satoshis }} sats
+            </span>
           </div>
         </div>
       </div>

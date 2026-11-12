@@ -77,8 +77,9 @@ async function next() {
       utxos,
     })
 
+    // 汇总流出钱包的输出金额（跳过找零），注意不要把比较写进加法里
     cost.value = txOutputs.reduce(
-      (total, out) => (total + out.address === currentBTCWallet.value?.getAddress() ? 0 : out.value),
+      (total, out) => (out.address === currentBTCWallet.value?.getAddress() ? total : total + out.value),
       0
     )
     rawTx.value = _rawTx

@@ -45,6 +45,11 @@ const currentRevealFeeRate = computed(() => {
       <div class="label">Reveal {{ $t('Common.FeeRate') }}: {{ currentRevealFeeRate }}</div>
       <div class="label">{{ $t('Common.Amount') }}: {{ params.amount }}</div>
       <div class="label break-all">Content: {{ params.body }}</div>
+      <div v-if="params.revealAddr" class="label break-all">Reveal Address: {{ params.revealAddr }}</div>
+      <div v-if="params.changeAddress" class="label break-all">Change Address: {{ params.changeAddress }}</div>
+      <div v-if="params.service" class="label break-all">
+        Service Fee: {{ params.service.satoshis }} sats → {{ params.service.address }}
+      </div>
     </div>
   </div>
 </template>

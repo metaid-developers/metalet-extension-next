@@ -151,6 +151,18 @@ const popConfirm = async (retryTimes = 0) => {
       const needRawTx = currentBTCWallet.value!.getScriptType() === ScriptType.P2PKH
       const utxos = await getBtcUtxos(address.value, needRawTx, true)
 
+      // 余额预检查需包含手续费：可花费 UTXO 总额必须覆盖 金额+费用
+      const utxoTotal = utxos.reduce((acc, utxo) => acc + utxo.satoshis, 0)
+      if (amountInSats.value.gt(utxoTotal)) {
+        transactionResult.value = {
+          status: 'warning',
+          message: 'Insufficient balance (including fee).',
+        }
+        isOpenResultModal.value = true
+        operationLock.value = false
+        return
+      }
+
       const { fee, rawTx } = currentBTCWallet.value!.signTx(SignType.SEND, {
         utxos,
         feeRate: currentRateFee.value!,

@@ -36,6 +36,10 @@ import UnlockP2PKHInput from './UnlockP2PKHInput.vue'
 import { ArrowTopRightOnSquareIcon } from '@heroicons/vue/24/outline'
 import { getBrowserHost } from '@/lib/host'
 import AutoPayment from './AutoPayment.vue'
+import TransferNFT from './TransferNFT.vue'
+import TransferUtxo from './TransferUtxo.vue'
+import SignPartialTx from './SignPartialTx.vue'
+import OmniConnect from './OmniConnect.vue'
 
 // 从query中获取数据
 const route = useRoute()
@@ -50,7 +54,15 @@ const logo = computed(() => {
 type ActionType = keyof typeof actions
 const action = actions[actionName as ActionType]
 
-const params: any = JSON.parse(route.query.params as string)
+// 防止 params 非法 JSON 或未知 actionName 导致页面渲染/点击异常
+const isSupportedAction = !!action && typeof action.process === 'function'
+const params: any = (() => {
+  try {
+    return JSON.parse(route.query.params as string)
+  } catch (e) {
+    return {}
+  }
+})()
 
 const exit = () => {
   if (!DEBUG) {
@@ -66,7 +78,26 @@ const getHostAndToTx = async (txid: string) => {
 const running = ref(false)
 const isFinished = ref(false)
 const processTxids = ref([])
+
+// 直接按 tabId 回发响应；不依赖 dApp 标签页恰好处于激活状态
+const sendResponseToTab = async (res: any) => {
+  const targetTabId = Number(tabId)
+  if (!targetTabId || Number.isNaN(targetTabId)) return
+  try {
+    await chrome.tabs.sendMessage(targetTabId, {
+      nonce,
+      channel: 'from-metaidwallet',
+      action: `respond-${actionName}`,
+      host: host as string,
+      res,
+    })
+  } catch (e) {
+    console.error('sendResponseToTab failed', e)
+  }
+}
+
 const runAction = async () => {
+  if (!isSupportedAction || running.value) return
   running.value = true
 
   const process = action.process
@@ -81,7 +112,7 @@ const runAction = async () => {
       processRes = await process(params, host as string)
     }
 
-    if (processRes.txids && processRes.broadcasted) {
+    if (processRes?.txids?.length) {
       processTxids.value = processRes.txids
     }
   } catch (e: any) {
@@ -94,50 +125,15 @@ const runAction = async () => {
     isFinished.value = true
   }
 
-  // 发送消息给 content-script-tab
-  const tab = (
-    await chrome.tabs.query({
-      active: true,
-      windowType: 'normal',
-    })
-  ).find((tab) => tab.id === Number(tabId))
-  if (tab?.id) {
-    const response = {
-      nonce,
-      channel: 'from-metaidwallet',
-      action: `respond-${actionName}`,
-      host: host as string,
-      res: processRes,
-    }
-    chrome.tabs.sendMessage(tab.id, response)
-  }
+  await sendResponseToTab(processRes)
 
-  if ('closeAfterProcess' in action && action.closeAfterProcess) {
+  if (isSupportedAction && 'closeAfterProcess' in action && action.closeAfterProcess) {
     exit()
   }
 }
 
 const cancelAction = async () => {
-  // 发送消息给 content-script-tab
-  const tab = (
-    await chrome.tabs.query({
-      active: true,
-      windowType: 'normal',
-    })
-  ).find((tab) => tab.id === Number(tabId))
-  if (tab?.id) {
-    const response = {
-      nonce,
-      channel: 'from-metaidwallet',
-      action: `respond-${actionName}`,
-      host: host as string,
-      res: {
-        status: 'canceled',
-      },
-    }
-    chrome.tabs.sendMessage(tab.id, response)
-  }
-
+  await sendResponseToTab({ status: 'canceled' })
   exit()
 }
 </script>
@@ -216,6 +212,11 @@ const cancelAction = async () => {
       <MRC20TransferWithInscribe v-if="actionName === 'MRC20TransferWithInscribe'" :params="params" />
       <DogeMRC20Transfer v-if="actionName === 'DogeMRC20Transfer'" :params="params" />
       <DogeCompleteTx v-if="actionName === 'DogeCompleteTx'" :params="params" />
+      <TransferNFT v-if="actionName === 'TransferNFT'" :params="params" />
+      <TransferUtxo v-if="actionName === 'TransferUtxo'" :params="params" />
+      <SignPartialTx v-if="actionName === 'SignPartialTx'" :params="params" />
+      <OmniConnect v-if="actionName === 'OmniConnect'" />
+      <div v-if="!isSupportedAction" class="text-sm text-red-500">Unsupported action: {{ actionName }}</div>
     </div>
 
     <!-- buttons -->
@@ -223,7 +224,14 @@ const cancelAction = async () => {
       <button class="w-30 rounded-3xl bg-blue-light py-4 text-ss text-blue-primary" @click="cancelAction">
         Cancel
       </button>
-      <button class="w-30 rounded-3xl bg-blue-primary py-4 text-ss text-white" @click="runAction">{{ $t('Common.Confirm') }}</button>
+      <button
+        class="w-30 rounded-3xl py-4 text-ss"
+        :class="isSupportedAction && !running ? 'bg-blue-primary text-white' : 'bg-gray-300 text-gray-500'"
+        :disabled="!isSupportedAction || running"
+        @click="runAction"
+      >
+        {{ $t('Common.Confirm') }}
+      </button>
     </div>
   </div>
 </template>
