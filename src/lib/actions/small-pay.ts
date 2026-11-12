@@ -28,7 +28,8 @@ export type PayParams = {
 }
 export async function process(params: PayParams, { host, password }: { host: string; password: string }) {
   const storage = useStorage()
-  const isEnabled = await storage.get(EnabledAutoPaymentKey, { defaultValue: true })
+  // 安全默认值：全局自动支付开关默认关闭，需用户在设置页或通过 AutoPayment 授权弹窗显式开通
+  const isEnabled = await storage.get(EnabledAutoPaymentKey, { defaultValue: false })
   if (!isEnabled) {
     return {
       status: 'error',
@@ -60,7 +61,7 @@ export async function process(params: PayParams, { host, password }: { host: str
     let autoPaymentAmount = await storage.get(AutoPaymentAmountKey, { defaultValue: 10000 })
     let _params: PayTransactionsParams
     if (params.useChunk && params.chunkKey) {
-      const chunkData = await getChunkData(params.chunkKey)
+      const chunkData = await getChunkData(params.chunkKey, host)
       if (!chunkData) {
         return {
           status: 'error',
@@ -85,7 +86,7 @@ export async function process(params: PayParams, { host, password }: { host: str
       { password }
     )
     if (params.useChunk && params.chunkKey) {
-      await clearChunkData()
+      await clearChunkData(params.chunkKey, host)
     }
     await storage.set(AutoPaymentHistoryKey, [...autoPaymentHistory, { cost, timestamp: Date.now() }])
     return { payedTransactions }

@@ -29,7 +29,7 @@ const handleEnabledChange = async (value: boolean) => {
 }
 
 onMounted(async () => {
-  const isEnabled = await storage.get(EnabledAutoPaymentKey, { defaultValue: true })
+  const isEnabled = await storage.get(EnabledAutoPaymentKey, { defaultValue: false })
   enabled.value = isEnabled;
   const _amount = await storage.get(AutoPaymentAmountKey, { defaultValue: 10000 })
   amount.value = Number(_amount);

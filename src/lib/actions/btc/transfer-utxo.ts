@@ -23,7 +23,9 @@ export async function process({
   if (!feeRate) {
     const { list } = await getBTCTRate()
     feeRate = list.find((item) => item.title === 'Avg')?.feeRate
-    throw Error('Request feeRate Error')
+    if (!feeRate) {
+      throw Error('Request feeRate Error')
+    }
   }
 
   feeRate = Number(feeRate)

@@ -5,7 +5,7 @@ import { AutoPaymentAmountKey, AutoPaymentListKey, EnabledAutoPaymentKey } from 
 
 export async function process(_: unknown, { host }: { host: string }) {
   const storage = useStorage()
-  const isEnabled = await storage.get(EnabledAutoPaymentKey, { defaultValue: true })
+  const isEnabled = await storage.get(EnabledAutoPaymentKey, { defaultValue: false })
   const list: { logo?: string; host: string }[] = await storage.get(AutoPaymentListKey, { defaultValue: [] })
   const autoPaymentAmount = await storage.get(AutoPaymentAmountKey, { defaultValue: 10000 })
   const autoPaymentList = list ?? []

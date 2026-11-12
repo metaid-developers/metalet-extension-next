@@ -71,30 +71,34 @@ async function clearAllChunks(): Promise<void> {
 
 // In-memory store for chunks
 const chunkStore: Map<string, ChunkEntry> = new Map()
-export async function process(params: StorageChunkParams) {
-  const { key, index, total, chunk } = params
 
-  if (!chunkStore.has(key)) {
-    chunkStore.set(key, { chunks: [], received: 0, total })
+// 按 host 隔离 chunk key，防止一个 dApp 读取/覆盖另一个 dApp 的数据
+const scopedKey = (key: string, host?: string) => `${host || ''}:${key}`
+
+export async function process(params: StorageChunkParams, context?: { host?: string }) {
+  const { key, index, total, chunk } = params
+  const sKey = scopedKey(key, context?.host)
+
+  if (!chunkStore.has(sKey)) {
+    chunkStore.set(sKey, { chunks: [], received: 0, total })
   }
 
-  const entry = chunkStore.get(key)!
+  const entry = chunkStore.get(sKey)!
   entry.chunks[index] = chunk
   entry.received++
 
   if (entry.received === total) {
-    console.log('All chunks received for key:', key)
+    console.log('All chunks received for key:', sKey)
     const fullData = entry.chunks.join('')
-    saveToIndexedDB(key, fullData).then(() => {
-      chunkStore.delete(key) // 清理内存
+    saveToIndexedDB(sKey, fullData).then(() => {
+      chunkStore.delete(sKey) // 清理内存
     })
   }
   return true // keep async
 }
 
-export async function getChunkData(key: string): Promise<string | undefined> {
-  console.log('getChunkData', chunkStore, key)
-  const data = await loadFromIndexedDB(key)
+export async function getChunkData(key: string, host?: string): Promise<string | undefined> {
+  const data = await loadFromIndexedDB(scopedKey(key, host))
   if (data) {
     return data
   }
@@ -102,7 +106,11 @@ export async function getChunkData(key: string): Promise<string | undefined> {
   return undefined
 }
 
-export async function clearChunkData() {
+export async function clearChunkData(key?: string, host?: string) {
+  if (key !== undefined) {
+    await deleteFromIndexedDB(scopedKey(key, host))
+    return true
+  }
   await clearAllChunks()
   return true
 }
