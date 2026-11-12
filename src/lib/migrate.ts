@@ -1,5 +1,5 @@
 import useStorage from './storage'
-import { encrypt } from './crypto'
+import { encrypt, hashWithSha256 } from './crypto'
 import { mvc } from 'meta-contract'
 import { toast } from '@/components/ui/toast'
 import { generateRandomString } from './helpers'
@@ -42,7 +42,9 @@ import { getPassword } from './lock'
 const storage = useStorage()
 
 const getMigrateErrorAccounts = async (): Promise<MigrateErrorAccount[]> => {
-  return await storage.get<MigrateErrorAccount[]>(Error_Accounts_Migrate_Log_Key, { defaultValue: [] })
+  const errorLogs = await storage.get<MigrateErrorAccount[]>(Error_Accounts_Migrate_Log_Key, { defaultValue: [] })
+  // 安全清理：旧版本日志曾以明文记录助记词（含空格），读取时直接丢弃这类条目；新格式为 12 位无空格哈希
+  return (errorLogs ?? []).filter((item) => !!item?.mnemonic && !/\s/.test(item.mnemonic))
 }
 
 const setMigrateErrorAccounts = async (errorLogs: MigrateErrorAccount[]) => {
@@ -51,16 +53,18 @@ const setMigrateErrorAccounts = async (errorLogs: MigrateErrorAccount[]) => {
 
 const addMigrateErrorAccount = async (
   mnemonic: string,
-  storage: string,
+  storageSnapshot: string,
   version: MigrateErrorVersion,
   errorLog: string
 ): Promise<void> => {
   const errorAccounts = await getMigrateErrorAccounts()
+  // 安全：日志中不得出现明文助记词 —— 用不可逆哈希标识账户，storage 快照中抹除助记词内容
+  const redactedSnapshot = mnemonic ? storageSnapshot.split(mnemonic).join('<mnemonic>') : storageSnapshot
   errorAccounts.push({
     timeStamp: Date.now(),
     version,
-    mnemonic,
-    storage,
+    mnemonic: hashWithSha256(mnemonic).slice(0, 12),
+    storage: redactedSnapshot,
     errorLog,
   })
   setMigrateErrorAccounts(errorAccounts)
