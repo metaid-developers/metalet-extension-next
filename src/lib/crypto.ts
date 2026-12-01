@@ -77,6 +77,16 @@ export const verifySignature = (
   return { verified }
 }
 
+export const MIN_MVC_TX_VERSION = 10
+
+export function assertValidMvcTxVersion(tx: mvc.Transaction) {
+  if (!Number.isInteger(tx.version) || tx.version < MIN_MVC_TX_VERSION) {
+    throw new Error(
+      `Unsupported MVC transaction version ${tx.version}: minimum required version is ${MIN_MVC_TX_VERSION}`
+    )
+  }
+}
+
 type ToSignTransaction = {
   txHex: string
 
@@ -94,6 +104,9 @@ export const signTransaction = async (
   returnsTransaction: boolean = false,
   options?: { password: string }
 ) => {
+  const tx = new mvc.Transaction(txHex)
+  assertValidMvcTxVersion(tx)
+
   const network = await getNetwork()
   const password = options?.password || (await getPassword())
   const activeWallet = await getActiveWalletOnlyAccount()
@@ -107,8 +120,6 @@ export const signTransaction = async (
   const publicKey = privateKey.toPublicKey()
 
   if (!sigtype) sigtype = mvc.crypto.Signature.SIGHASH_ALL | mvc.crypto.Signature.SIGHASH_FORKID
-
-  const tx = new mvc.Transaction(txHex)
 
   let sighash = mvc.Transaction.Sighash.sighash(
     tx,
@@ -141,6 +152,10 @@ export const signTransaction = async (
 }
 
 export const signTransactions = async (toSignTransactions: ToSignTransaction[]) => {
+  for (const item of toSignTransactions) {
+    assertValidMvcTxVersion(new mvc.Transaction(item.txHex))
+  }
+
   const network = await getNetwork()
   const password = await getPassword()
   const activeWallet = await getActiveWalletOnlyAccount()
@@ -184,6 +199,7 @@ export const signTransactions = async (toSignTransactions: ToSignTransaction[]) 
     }
 
     const tx = new mvc.Transaction(txHex)
+    assertValidMvcTxVersion(tx)
 
     // find out if this transaction depends on previous ones
     // if so, we need to update the prevTxId of the current one

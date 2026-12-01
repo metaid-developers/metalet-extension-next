@@ -275,10 +275,18 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
       const action = actions[actionName]
       if (action) {
         // console.log('bg', hash(password.value || tempPassword), password.value, tempPassword)
-        const processed = await action.process(msg.params, {
-          host: host,
-          password: hash(password.value || tempPassword),
-        })
+        let processed: any
+        try {
+          processed = await action.process(msg.params, {
+            host: host,
+            password: hash(password.value || tempPassword),
+          })
+        } catch (error) {
+          console.error(`query action ${actionName} failed`, error)
+          processed = {
+            error: error instanceof Error ? error.message : String(error),
+          }
+        }
 
         const response = {
           nonce: msg.nonce,
