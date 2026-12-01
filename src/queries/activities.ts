@@ -65,20 +65,23 @@ type BRC20RawActivity = {
 }
 
 export const fetchBtcActivities = async (address: string): Promise<Activities> => {
+  const net = getNet()
   return metaletApiV3<{ transactionList: BtcRawActivity[] }>(`/address/activities`)
     .get({
+      net,
       address,
       chain: 'btc',
     })
-    .then((data) => data.transactionList)
+    .then((data) => data.transactionList ?? [])
     .then((activities) => {
       return activities.map((activity) => {
+        const amount = activity.amount || '0'
         return {
           address: activity.from,
           flag: '',
           time: Number(activity.transactionTime),
           height: Number(activity.height),
-          income: new Decimal(activity.amount).times(1e8).toNumber(),
+          income: new Decimal(amount).times(1e8).toNumber(),
           outcome: 0,
           txid: activity.txId,
         }
