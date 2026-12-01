@@ -12,18 +12,20 @@ import {
   submitPrepayOrderRedeemBtc,
   submitPrepayOrderRedeemMrc20,
 } from '@/queries/bridge'
-import { assetReqReturnType, bridgeAssetPairReturnType } from '@/queries/types/bridge'
+import { BridgeFeeQuoteType, assetReqReturnType, bridgeAssetPairReturnType } from '@/queries/types/bridge'
 import { BtcWallet, MvcWallet, ScriptType, SignType } from '@metalet/utxo-wallet-service'
 import { getMRC20Utxos } from '@/queries/mrc20'
-import { process as sendToken } from '@/lib/actions/transfer'
-import { sleep } from './helpers'
+import { process as sendToken, type TransferTask } from '@/lib/actions/transfer'
+
+export const BRIDGE_MINT_PAUSED_MESSAGE = '该功能暂时关闭，重开时间请留意官方公告'
+
 export const formatSat = (value: string | number, dec = 8) => {
-  if (!value) return '0'
+  if (value === undefined || value === null || value === '') return '0'
 
   const v = BigNumber(value).div(Math.pow(10, dec))
   const arr = v.toString().split('.')
   if (v.toString().indexOf('e') > -1 || (arr[1] && arr[1].length > dec)) {
-    return BigNumber(v).toFixed(dec)
+    return BigNumber(v).toFixed(dec).replace(/\.?0+$/, '') || '0'
   }
   return v.toString()
 }
@@ -42,490 +44,186 @@ export function amountRaw(amount: string, decimals: number, maxValue?: BigNumber
 const confirmNumberBySeqAndAmount = function (
   amount: number,
   seq: number[][],
-  network: 'BTC' | 'BRC20' | 'RUNES' | 'MVC' | 'MRC20'
+  network: 'BTC' | 'MVC' | 'MRC20'
 ) {
+  if (!Array.isArray(seq)) return 1
   for (const item of seq) {
     const [start, end, confirmBtc, confirmMvc] = item
     if (end) {
       if (start <= amount && amount <= end) {
-        if (network === 'MVC') {
-          return confirmMvc
-        } else {
-          return confirmBtc
-        }
+        return network === 'MVC' ? confirmMvc : confirmBtc
       }
-    } else {
-      if (start <= amount) {
-        if (network === 'MVC') {
-          return confirmMvc
-        } else {
-          return confirmBtc
-        }
-      }
+    } else if (start <= amount) {
+      return network === 'MVC' ? confirmMvc : confirmBtc
     }
   }
-  return 5
+  return 2
 }
 
 export type FeeInfo = {
-  receiveAmount: number | string
-  minerFee: number | string
-  bridgeFee: number | string
-  totalFee: number | string
+  receiveAmount: string
+  minerFee: string
+  bridgeFee: string
+  totalFee: string
   confirmNumber: number | string
-}
-export const calcRedeemBtcInfo = (redeemAmount: number, assetInfo: bridgeAssetPairReturnType): FeeInfo => {
-  const { feeBtc, amountLimitMaximum, amountLimitMinimum, confirmSequence, transactionSize, assetList } = assetInfo
-  if (redeemAmount < Number(amountLimitMinimum)) {
-    throw new Error('amount less than minimum amount')
-  }
-  if (redeemAmount > Number(amountLimitMaximum)) {
-    throw new Error('amount greater than maximum amount')
-  }
-  const confirmNumber = confirmNumberBySeqAndAmount(
-    redeemAmount,
-    confirmSequence,
-    // mint btc -> mvc, get mvc confirm number
-    'MVC'
-  )
-  const btcAsset = assetList.find((item) => item.network === 'BTC')
-  if (!btcAsset) throw new Error('no assrt')
-  const bridgeFee = (redeemAmount * btcAsset.feeRateNumeratorRedeem) / 10000 + btcAsset.feeRateConstRedeem
-  const minerFee = transactionSize.BTC_REDEEM * feeBtc
-  const totalFee = Math.floor(bridgeFee + minerFee)
-  const receiveAmount = redeemAmount - totalFee
-  return {
-    receiveAmount: formatSat(receiveAmount),
-    minerFee: formatSat(minerFee),
-    bridgeFee: formatSat(bridgeFee),
-    totalFee: formatSat(totalFee),
-    confirmNumber,
-  }
+  btcFeeSats: number
+  mvcFeeSats: number
 }
 
-export const calcRedeemBrc20Info = (
-  redeemAmount: number,
-  assetInfo: bridgeAssetPairReturnType,
-  asset: assetReqReturnType
-): FeeInfo => {
-  const { btcPrice, feeBtc, amountLimitMaximum, amountLimitMinimum, confirmSequence, transactionSize } = assetInfo
-
-  const brcAmount = redeemAmount / 10 ** (asset.decimals - asset.trimDecimals)
-  const redeemBrc20EqualBtcAmount = ((asset.price * Number(brcAmount)) / btcPrice) * 10 ** 8
-
-  if (redeemBrc20EqualBtcAmount < Number(amountLimitMinimum)) {
-    throw new Error('amount less than minimum amount')
-  }
-  if (redeemBrc20EqualBtcAmount > Number(amountLimitMaximum)) {
-    throw new Error('amount greater than maximum amount')
-  }
-
-  const confirmNumber = confirmNumberBySeqAndAmount(
-    redeemBrc20EqualBtcAmount,
-    confirmSequence,
-    // mint btc -> mvc, get mvc confirm number
-    'MVC'
-  )
-  const bridgeFeeConst = BigInt(
-    Math.floor(
-      (((asset.feeRateConstRedeem / 10 ** 8) * btcPrice) / asset.price) * 10 ** (asset.decimals - asset.trimDecimals)
-    )
-  )
-  const bridgeFeePercent = (BigInt(redeemAmount) * BigInt(asset.feeRateNumeratorRedeem)) / 10000n
-  const bridgeFee = bridgeFeeConst + bridgeFeePercent
-  const minerFee = BigInt(
-    Math.floor(
-      (((transactionSize.BRC20_REDEEM / 10 ** 8) * feeBtc * btcPrice) / asset.price) *
-        10 ** (asset.decimals - asset.trimDecimals)
-    )
-  )
-  const totalFee = bridgeFee + minerFee
-  const receiveAmount = BigInt(redeemAmount) - totalFee
-  return {
-    receiveAmount: formatSat(String(receiveAmount), asset.decimals - asset.trimDecimals),
-    minerFee: formatSat(String(minerFee), asset.decimals - asset.trimDecimals),
-    bridgeFee: formatSat(String(bridgeFee), asset.decimals - asset.trimDecimals),
-    totalFee: formatSat(String(totalFee), asset.decimals - asset.trimDecimals),
-    confirmNumber,
-  }
-}
-
-export const calcMintBtcInfo = (mintAmount: number, assetInfo: bridgeAssetPairReturnType): FeeInfo => {
-  const {
-    btcPrice,
-    mvcPrice,
-    feeBtc,
-    feeMvc,
-    amountLimitMaximum,
-    amountLimitMinimum,
-    confirmSequence,
-    transactionSize,
-    assetList,
-  } = assetInfo
-
-  if (mintAmount < Number(amountLimitMinimum)) {
-    throw new Error('amount less than minimum amount')
-  }
-  if (mintAmount > Number(amountLimitMaximum)) {
-    throw new Error('amount greater than maximum amount')
-  }
-  const confirmNumber = confirmNumberBySeqAndAmount(
-    mintAmount,
-    confirmSequence,
-    // mint btc -> mvc, get mvc confirm number
-    'BTC'
-  )
-  const btcAsset = assetList.find((item) => item.network === 'BTC')
-  if (!btcAsset) throw new Error('no asset')
-  let bridgeFee: number = 0
-  let minerFee: number = 0
-  if (btcAsset.feeRateNumeratorMint > 0 || btcAsset.feeRateConstMint > 0) {
-    bridgeFee = (mintAmount * btcAsset.feeRateNumeratorMint) / 10000 + btcAsset.feeRateConstMint
-    minerFee = (transactionSize.BTC_MINT * feeMvc * mvcPrice) / btcPrice
-  }
-  const totalFee = Math.floor(bridgeFee + minerFee)
-  const receiveAmount = mintAmount - totalFee
-
-  return {
-    receiveAmount: formatSat(receiveAmount),
-    minerFee: formatSat(minerFee),
-    bridgeFee: formatSat(bridgeFee),
-    totalFee: formatSat(totalFee),
-    confirmNumber,
-  }
-}
-
-export const calcMintBtcRange = (assetInfo: bridgeAssetPairReturnType) => {
-  const { amountLimitMaximum, amountLimitMinimum } = assetInfo
-  return [Number(formatSat(amountLimitMinimum)), Number(formatSat(amountLimitMaximum))]
-}
-
-export const calcRedeemBtcRange = (assetInfo: bridgeAssetPairReturnType) => {
-  const { amountLimitMaximum, amountLimitMinimum } = assetInfo
-  return [Number(formatSat(amountLimitMinimum)), Number(formatSat(amountLimitMaximum))]
-}
-
-export const calcMintBrc20Info = (
-  mintAmount: number,
-  assetInfo: bridgeAssetPairReturnType,
-  asset: assetReqReturnType
-): FeeInfo => {
-  const {
-    btcPrice,
-    mvcPrice,
-    feeBtc,
-    feeMvc,
-    amountLimitMaximum,
-    amountLimitMinimum,
-    confirmSequence,
-    transactionSize,
-    assetList,
-  } = assetInfo
-  const assetRdex = asset
-  const mintBrc20EqualBtcAmount = ((assetRdex.price * Number(mintAmount)) / btcPrice) * 10 ** 8
-  if (Number(mintBrc20EqualBtcAmount) < Number(amountLimitMinimum)) {
-    throw new Error('amount less than minimum amount')
-  }
-  if (Number(mintBrc20EqualBtcAmount) > Number(amountLimitMaximum)) {
-    throw new Error('amount greater than maximum amount')
-  }
-
-  const confirmNumber = confirmNumberBySeqAndAmount(
-    mintBrc20EqualBtcAmount,
-    confirmSequence,
-    // mint btc -> mvc, get mvc confirm number
-    'BRC20'
-  )
-  let bridgeFee: number = 0
-  let minerFee: number = 0
-  if (assetRdex.feeRateNumeratorMint > 0 || assetRdex.feeRateConstMint > 0) {
-    bridgeFee =
-      (Number(mintAmount) * assetRdex.feeRateNumeratorMint) / 10000 +
-      ((assetRdex.feeRateConstMint / 10 ** 8) * btcPrice) / assetRdex.price
-    minerFee = (transactionSize.BTC_MINT * feeMvc * mvcPrice) / 10 ** 8 / assetRdex.price
-  }
-  const totalFee = bridgeFee + minerFee
-  const receiveAmount = Number(mintAmount) - totalFee
-  const receiveAmountFixed = receiveAmount.toFixed(assetRdex.decimals - assetRdex.trimDecimals)
-  return {
-    receiveAmount: receiveAmountFixed,
-    minerFee,
-    bridgeFee,
-    totalFee,
-    confirmNumber,
-  }
-}
-
-export const calcPriceRange = (assetInfo: bridgeAssetPairReturnType, asset: assetReqReturnType) => {
-  const { btcPrice, amountLimitMaximum, amountLimitMinimum } = assetInfo
-  const assetRdex = asset
-  const minAmount = ((Number(amountLimitMinimum) / 1e8) * btcPrice) / assetRdex.price
-  const maxAmount = ((Number(amountLimitMaximum) / 1e8) * btcPrice) / assetRdex.price
-
-  return {
-    amountLimitMinimum: new Decimal(10).pow(asset.decimals).mul(minAmount).toString(),
-    amountLimitMaximum: new Decimal(10).pow(asset.decimals).mul(maxAmount).toString(),
-  }
-}
-
-export function determineAddressInfo(address: string): string {
-  if (address.startsWith('bc1q')) {
-    return 'p2wpkh'
-  }
-  if (address.startsWith('tb1q')) {
-    return 'p2wpkh'
-  }
-
-  if (address.startsWith('bc1p')) {
-    return 'p2tr'
-  }
-
-  if (address.startsWith('tb1p')) {
-    return 'p2tr'
-  }
-
-  if (address.startsWith('1')) {
-    return 'p2pkh'
-  }
-  if (address.startsWith('3') || address.startsWith('2')) {
-    return 'p2sh'
-  }
-  if (address.startsWith('m') || address.startsWith('n')) {
-    return 'p2pkh'
-  }
-  return 'unknown'
+function extractErrMsg(err: any): string {
+  if (!err) return 'Unknown error'
+  if (typeof err === 'string') return err
+  return err.message || err.msg || String(err)
 }
 
 export function prettyTimestamp(timestamp: number, isInSeconds = false, cutThisYear = false) {
   if (isInSeconds) timestamp = timestamp * 1000
-
   if (cutThisYear) return dayjs(timestamp).format('MM-DD HH:mm:ss')
-
   return dayjs(timestamp).format('YYYY-MM-DD HH:mm:ss')
 }
 
-export const formatUnitToSats = (value: number | string, decimal: number = 8) => {
-  if (!value) {
-    return 0
-  }
-  return new Decimal(value).mul(10 ** decimal).toNumber()
-}
-
-export const formatUnitToBtc = (value: number | string, decimal: number = 8) => {
-  if (!value) {
-    return 0
-  }
-  return new Decimal(value).div(10 ** decimal).toNumber()
-}
-
-export const calcMintRunesInfo = (
-  mintAmount: number,
+/**
+ * 1:1 full arrival calculation for BTC Mint (raw satoshis input -> human BTC receiveAmount).
+ */
+export const calcMintBtcInfo = (
+  mintAmountSats: number | string,
   assetInfo: bridgeAssetPairReturnType,
-  asset: assetReqReturnType
+  quote?: BridgeFeeQuoteType,
+  userBtcRate?: number
 ): FeeInfo => {
-  const {
-    btcPrice,
-    mvcPrice,
-    feeBtc,
-    feeMvc,
-    amountLimitMaximum,
-    amountLimitMinimum,
-    confirmSequence,
-    transactionSize,
-    assetList,
-  } = assetInfo
-
-  // // 转换成btc价值
-  const mintRunesEqualBtcAmount = ((asset.price * Number(mintAmount)) / btcPrice) * 10 ** 8
-  console.log('mintRunesEqualBtcAmount:', mintRunesEqualBtcAmount)
-  console.log('mintRunesEqualBtcAmount:', amountLimitMinimum, amountLimitMaximum)
-
-  if (Number(mintRunesEqualBtcAmount) < Number(amountLimitMinimum)) {
+  const { amountLimitMaximum, amountLimitMinimum, confirmSequence, feeBtc } = assetInfo
+  const satsDec = new Decimal(mintAmountSats)
+  if (satsDec.lt(amountLimitMinimum)) {
     throw new Error('amount less than minimum amount')
   }
-  if (Number(mintRunesEqualBtcAmount) > Number(amountLimitMaximum)) {
+  if (satsDec.gt(amountLimitMaximum)) {
     throw new Error('amount greater than maximum amount')
   }
 
-  const confirmNumber = confirmNumberBySeqAndAmount(
-    mintRunesEqualBtcAmount,
-    confirmSequence,
-    // mint btc -> mvc, get mvc confirm number
-    'RUNES'
-  )
-  let bridgeFee: number = 0
-  let minerFee: number = 0
-  if (asset.feeRateNumeratorMint > 0 || asset.feeRateConstMint > 0) {
-    bridgeFee =
-      (Number(mintAmount) * asset.feeRateNumeratorMint) / 10000 +
-      ((asset.feeRateConstMint / 10 ** 8) * btcPrice) / asset.price
-    minerFee = (transactionSize.BTC_MINT * feeMvc * mvcPrice) / 10 ** 8 / asset.price
-  }
-  const totalFee = bridgeFee + minerFee
-  const receiveAmount = Number(mintAmount) - totalFee
-  const receiveAmountFixed = receiveAmount.toFixed(asset.decimals - asset.trimDecimals)
+  const confirmNumber = confirmNumberBySeqAndAmount(satsDec.toNumber(), confirmSequence, 'BTC')
+  const btcFeeSats = Number(quote?.btcFeeSats ?? 800)
+  const btcRate = Math.max(1, Math.ceil(Number(userBtcRate || quote?.btcFeeRate || feeBtc || 2)))
+  const estMinerSats = Math.ceil(160 * btcRate)
+
   return {
-    receiveAmount: receiveAmountFixed,
-    minerFee,
-    bridgeFee,
-    totalFee,
+    receiveAmount: formatSat(satsDec.toFixed(0), 8),
+    bridgeFee: `${formatSat(btcFeeSats, 8)} BTC`,
+    minerFee: `~${formatSat(estMinerSats, 8)} BTC`,
+    totalFee: `~${formatSat(btcFeeSats + estMinerSats, 8)} BTC`,
     confirmNumber,
+    btcFeeSats,
+    mvcFeeSats: 0,
   }
 }
 
-export const calcRedeemRunesInfo = (
-  redeemAmount: number,
+/**
+ * 1:1 full arrival calculation for BTC Redeem (raw WBTC satoshis input -> human BTC receiveAmount).
+ */
+export const calcRedeemBtcInfo = (
+  redeemAmountSats: number | string,
   assetInfo: bridgeAssetPairReturnType,
-  asset: assetReqReturnType
+  quote?: BridgeFeeQuoteType,
+  userBtcRate?: number
 ): FeeInfo => {
-  const { btcPrice, feeBtc, amountLimitMaximum, amountLimitMinimum, confirmSequence, transactionSize } = assetInfo
-
-  const runesAmount = redeemAmount / 10 ** (asset.decimals - asset.trimDecimals)
-  const redeemBrc20EqualBtcAmount = ((asset.price * Number(runesAmount)) / btcPrice) * 10 ** 8
-
-  if (redeemBrc20EqualBtcAmount < Number(amountLimitMinimum)) {
+  const { amountLimitMaximum, amountLimitMinimum, confirmSequence, feeBtc } = assetInfo
+  const satsDec = new Decimal(redeemAmountSats)
+  if (satsDec.lt(amountLimitMinimum)) {
     throw new Error('amount less than minimum amount')
   }
-  if (redeemBrc20EqualBtcAmount > Number(amountLimitMaximum)) {
+  if (satsDec.gt(amountLimitMaximum)) {
     throw new Error('amount greater than maximum amount')
   }
 
-  const confirmNumber = confirmNumberBySeqAndAmount(
-    redeemBrc20EqualBtcAmount,
-    confirmSequence,
-    // mint btc -> mvc, get mvc confirm number
-    'MVC'
-  )
-  const bridgeFeeConst = BigInt(
-    Math.floor(
-      (((asset.feeRateConstRedeem / 10 ** 8) * btcPrice) / asset.price) * 10 ** (asset.decimals - asset.trimDecimals)
-    )
-  )
-  const bridgeFeePercent = (BigInt(redeemAmount) * BigInt(asset.feeRateNumeratorRedeem)) / 10000n
-  const bridgeFee = bridgeFeeConst + bridgeFeePercent
-  const minerFee = BigInt(
-    Math.floor(
-      (((transactionSize.RUNES_REDEEM / 10 ** 8) * feeBtc * btcPrice) / asset.price) *
-        10 ** (asset.decimals - asset.trimDecimals)
-    )
-  )
-  const totalFee = bridgeFee + minerFee
-  const receiveAmount = BigInt(redeemAmount) - totalFee
+  const confirmNumber = confirmNumberBySeqAndAmount(satsDec.toNumber(), confirmSequence, 'MVC')
+  const mvcFeeSats = Number(quote?.mvcFeeSats ?? 50000)
+  const btcFeeSats = Number(quote?.btcFeeSats ?? 880)
+  const btcRate = Math.max(1, Math.ceil(Number(userBtcRate || quote?.btcFeeRate || feeBtc || 2)))
+  const estBtcMinerSats = Math.ceil(150 * btcRate)
+  const estMvcMinerSats = 4500
+
   return {
-    receiveAmount: formatSat(String(receiveAmount), asset.decimals - asset.trimDecimals),
-    minerFee: formatSat(String(minerFee), asset.decimals - asset.trimDecimals),
-    bridgeFee: formatSat(String(bridgeFee), asset.decimals - asset.trimDecimals),
-    totalFee: formatSat(String(totalFee), asset.decimals - asset.trimDecimals),
+    receiveAmount: formatSat(satsDec.toFixed(0), 8),
+    bridgeFee: `${formatSat(mvcFeeSats, 8)} SPACE + ${formatSat(btcFeeSats, 8)} BTC`,
+    minerFee: `~${formatSat(estMvcMinerSats, 8)} SPACE + ~${formatSat(estBtcMinerSats, 8)} BTC`,
+    totalFee: `${formatSat(mvcFeeSats + estMvcMinerSats, 8)} SPACE + ${formatSat(btcFeeSats + estBtcMinerSats, 8)} BTC`,
     confirmNumber,
+    btcFeeSats,
+    mvcFeeSats,
   }
 }
 
-export const calcRedeemMrc20Info = (
-  redeemAmount: number,
-  assetInfo: bridgeAssetPairReturnType,
-  asset: assetReqReturnType
-): FeeInfo => {
-  const { btcPrice, feeBtc, amountLimitMaximum, amountLimitMinimum, confirmSequence, transactionSize } = assetInfo
-
-  // 计算兑换的 BRC 金额
-  const brcAmount = redeemAmount / 10 ** (asset.decimals - asset.trimDecimals)
-  const redeemMrc20EqualBtcAmount = ((asset.price * brcAmount) / btcPrice) * 10 ** 8
-
-  // 检查兑换金额是否在限制范围内
-  if (redeemMrc20EqualBtcAmount < Number(amountLimitMinimum)) {
-    throw new Error('amount less than minimum amount')
-  }
-  if (redeemMrc20EqualBtcAmount > Number(amountLimitMaximum)) {
-    throw new Error('amount greater than maximum amount')
-  }
-
-  // 获取确认数
-  const confirmNumber = confirmNumberBySeqAndAmount(redeemMrc20EqualBtcAmount, confirmSequence, 'MVC')
-
-  // 计算桥接费用和矿工费用
-  const bridgeFeeConst = BigInt(
-    Math.floor(
-      (((asset.feeRateConstRedeem / 10 ** 8) * btcPrice) / asset.price) * 10 ** (asset.decimals - asset.trimDecimals)
-    )
-  )
-  const bridgeFeePercent = (BigInt(redeemAmount) * BigInt(asset.feeRateNumeratorRedeem)) / 10000n
-  const bridgeFee = bridgeFeeConst + bridgeFeePercent
-
-  const minerFee = BigInt(
-    Math.floor(
-      (((transactionSize.RUNES_REDEEM / 10 ** 8) * feeBtc * btcPrice) / asset.price) *
-        10 ** (asset.decimals - asset.trimDecimals)
-    )
-  )
-
-  const totalFee = bridgeFee + minerFee
-  const receiveAmount = BigInt(redeemAmount) - totalFee
-
-  // 格式化并返回结果
-  return {
-    receiveAmount: formatSat(receiveAmount.toString(), asset.decimals - asset.trimDecimals),
-    minerFee: formatSat(minerFee.toString(), asset.decimals - asset.trimDecimals),
-    bridgeFee: formatSat(bridgeFee.toString(), asset.decimals - asset.trimDecimals),
-    totalFee: formatSat(totalFee.toString(), asset.decimals - asset.trimDecimals),
-    confirmNumber,
-  }
-}
-
+/**
+ * 1:1 full arrival calculation for MRC20 Mint (raw MRC20 smallest units -> human token receiveAmount).
+ */
 export const calcMintMRC20Info = (
-  mintAmount: number,
+  mintRawUnits: number | string,
   assetInfo: bridgeAssetPairReturnType,
-  asset: assetReqReturnType
+  asset: assetReqReturnType,
+  quote?: BridgeFeeQuoteType,
+  userBtcRate?: number
 ): FeeInfo => {
-  const {
-    btcPrice,
-    mvcPrice,
-    feeBtc,
-    feeMvc,
-    amountLimitMaximum,
-    amountLimitMinimum,
-    confirmSequence,
-    transactionSize,
-  } = assetInfo
-
-  // 将 mintAmount 转换为资产小数位数后的实际金额
-  const actualMintAmount = mintAmount / 10 ** asset.decimals
-
-  // 计算 mintAmount 对应的 BTC 等值
-  const mintMrc20EqualBtcAmount = ((asset.price * actualMintAmount) / btcPrice) * 10 ** 8
-
-  // 检查是否在最小和最大限制范围内
-  if (mintMrc20EqualBtcAmount < Number(amountLimitMinimum)) {
-    throw new Error('amount less than minimum amount')
-  }
-  if (mintMrc20EqualBtcAmount > Number(amountLimitMaximum)) {
-    throw new Error('amount greater than maximum amount')
+  const { confirmSequence, feeBtc } = assetInfo
+  const maxPrecision = Math.max(0, asset.decimals - asset.trimDecimals)
+  const humanDec = new Decimal(mintRawUnits)
+    .div(new Decimal(10).pow(asset.decimals))
+    .toDP(maxPrecision, Decimal.ROUND_DOWN)
+  if (humanDec.lte(0)) {
+    throw new Error('amount must be greater than 0')
   }
 
-  // 获取确认数
-  const confirmNumber = confirmNumberBySeqAndAmount(mintMrc20EqualBtcAmount, confirmSequence, 'MRC20')
-
-  // 计算手续费
-  const bridgeFee =
-    (actualMintAmount * asset.feeRateNumeratorMint) / 10000 +
-    ((asset.feeRateConstMint / 10 ** 8) * btcPrice) / asset.price
-  const minerFee = (transactionSize.BTC_MINT * feeMvc * mvcPrice) / 10 ** 8 / asset.price
-  const totalFee = bridgeFee + minerFee
-
-  // 计算实际接收金额，并格式化为相应的小数位数
-  const receiveAmount = actualMintAmount - totalFee
-  const receiveAmountFixed = receiveAmount.toFixed(asset.decimals - asset.trimDecimals)
+  const confirmNumber = confirmNumberBySeqAndAmount(0, confirmSequence, 'MRC20')
+  const btcFeeSats = Number(quote?.btcFeeSats ?? 1000)
+  const btcRate = Math.max(1, Math.ceil(Number(userBtcRate || quote?.btcFeeRate || feeBtc || 2)))
+  const estMinerSats = 546 + Math.ceil(300 * btcRate)
 
   return {
-    receiveAmount: receiveAmountFixed,
-    minerFee: minerFee.toFixed(asset.decimals),
-    bridgeFee: bridgeFee.toFixed(asset.decimals),
-    totalFee: totalFee.toFixed(asset.decimals),
+    receiveAmount: humanDec.toFixed(),
+    bridgeFee: `${formatSat(btcFeeSats, 8)} BTC`,
+    minerFee: `~${formatSat(estMinerSats, 8)} BTC`,
+    totalFee: `~${formatSat(btcFeeSats + estMinerSats, 8)} BTC`,
     confirmNumber,
+    btcFeeSats,
+    mvcFeeSats: 0,
+  }
+}
+
+/**
+ * 1:1 full arrival calculation for MRC20 Redeem (raw MVC FT units -> human token receiveAmount).
+ */
+export const calcRedeemMrc20Info = (
+  redeemRawUnits: number | string,
+  assetInfo: bridgeAssetPairReturnType,
+  asset: assetReqReturnType,
+  quote?: BridgeFeeQuoteType,
+  userBtcRate?: number
+): FeeInfo => {
+  const { confirmSequence, feeBtc } = assetInfo
+  const targetDecimals = Math.max(0, asset.decimals - asset.trimDecimals)
+  const humanDec = new Decimal(redeemRawUnits).div(new Decimal(10).pow(targetDecimals))
+  if (humanDec.lte(0)) {
+    throw new Error('amount must be greater than 0')
+  }
+
+  const confirmNumber = confirmNumberBySeqAndAmount(0, confirmSequence, 'MVC')
+  const mvcFeeSats = Number(quote?.mvcFeeSats ?? 50000)
+  const btcFeeSats = Number(quote?.btcFeeSats ?? 2066)
+  const btcRate = Math.max(1, Math.ceil(Number(userBtcRate || quote?.btcFeeRate || feeBtc || 2)))
+  const estBtcMinerSats = Math.ceil(150 * btcRate)
+  const estMvcMinerSats = 4500
+
+  return {
+    receiveAmount: humanDec.toFixed(),
+    bridgeFee: `${formatSat(mvcFeeSats, 8)} SPACE + ${formatSat(btcFeeSats, 8)} BTC`,
+    minerFee: `~${formatSat(estMvcMinerSats, 8)} SPACE + ~${formatSat(estBtcMinerSats, 8)} BTC`,
+    totalFee: `${formatSat(mvcFeeSats + estMvcMinerSats, 8)} SPACE + ${formatSat(btcFeeSats + estBtcMinerSats, 8)} BTC`,
+    confirmNumber,
+    btcFeeSats,
+    mvcFeeSats,
   }
 }
 
 export async function mintBtc(
-  mintAmount: number,
+  mintAmount: number | string,
   originTokenId: string,
   scriptType: ScriptType,
   btcWallet: BtcWallet,
@@ -538,16 +236,27 @@ export async function mintBtc(
   const publicKeyReceiveSign = mvcWallet.signMessage(publicKeyReceive, 'base64')
 
   try {
-    const { orderId, bridgeAddress, bridgeRuleServiceAddress, bridgeRuleServiceMintFee } =
-      await createPrepayOrderMintBtc({
-        publicKey,
-        originTokenId,
-        publicKeySign,
-        publicKeyReceive,
-        publicKeyReceiveSign,
-        addressType: scriptType,
-        amount: mintAmount.toString(),
-      })
+    const createResp = await createPrepayOrderMintBtc({
+      publicKey,
+      originTokenId,
+      publicKeySign,
+      publicKeyReceive,
+      publicKeyReceiveSign,
+      addressType: scriptType,
+      amount: String(mintAmount),
+    })
+
+    const {
+      orderId,
+      bridgeAddress,
+      btcFeeAddress,
+      btcFeeSats,
+      bridgeRuleServiceAddress,
+      bridgeRuleServiceMintFee,
+    } = createResp
+
+    const serviceAddress = btcFeeAddress || bridgeRuleServiceAddress
+    const serviceFeeSats = Number(btcFeeSats ?? bridgeRuleServiceMintFee ?? 0)
 
     const outputs = [
       {
@@ -556,34 +265,21 @@ export async function mintBtc(
       },
     ]
 
-    console.log('bridgeRuleServiceAddress', bridgeRuleServiceAddress)
-    console.log('bridgeRuleServiceMintFee', bridgeRuleServiceMintFee)
-
-    if (bridgeRuleServiceAddress && bridgeRuleServiceMintFee) {
+    if (serviceAddress && serviceFeeSats > 0) {
       outputs.push({
-        address: bridgeRuleServiceAddress,
-        satoshis: bridgeRuleServiceMintFee,
+        address: serviceAddress,
+        satoshis: serviceFeeSats,
       })
     }
 
-    console.log('outputs', outputs)
-
     const utxos = await getBtcUtxos(btcWallet.getAddress(), btcWallet.getScriptType() === ScriptType.P2PKH, false)
+    const effectiveFeeRate = Math.max(1, Math.ceil(Number(feeRate || 2)))
 
-    console.log('utxos', utxos)
-    console.log('feeRate', feeRate)
-    console.log('outputs', outputs)
-
-    const { rawTx, txId, txInputs, txOutputs } = btcWallet.signTx(SignType.SEND, {
+    const { rawTx, txId } = btcWallet.signTx(SignType.SEND, {
       utxos,
       outputs,
-      feeRate,
+      feeRate: effectiveFeeRate,
     })
-
-    console.log('txId', txId)
-    console.log('rawTx', rawTx)
-    console.log('txInputs', txInputs)
-    console.log('txOutputs', txOutputs)
 
     await submitPrepayOrderMintBtc({
       orderId,
@@ -592,14 +288,12 @@ export async function mintBtc(
 
     return { txId, recipient: bridgeAddress }
   } catch (error) {
-    console.log('error', error)
-
-    throw new Error((error as any).message || (error as any).msg)
+    throw new Error(extractErrMsg(error))
   }
 }
 
 export async function mintMrc20(
-  mintAmount: number,
+  mintRawAmount: number | string,
   selectedPair: assetReqReturnType,
   scriptType: ScriptType,
   btcWallet: BtcWallet,
@@ -611,60 +305,176 @@ export async function mintMrc20(
   const publicKeyReceive = mvcWallet.getPublicKey().toString('hex')
   const publicKeyReceiveSign = mvcWallet.signMessage(publicKeyReceive, 'base64')
 
-  const { orderId, bridgeAddress, bridgeRuleServiceAddress, bridgeRuleServiceMintFee } =
-    await createPrepayOrderMintMrc20({
-      amount: new Decimal(mintAmount).div(10 ** selectedPair.decimals).toFixed(),
+  try {
+    const maxPrecision = Math.max(0, selectedPair.decimals - selectedPair.trimDecimals)
+    const humanAmount = new Decimal(mintRawAmount)
+      .div(new Decimal(10).pow(selectedPair.decimals))
+      .toDP(maxPrecision, Decimal.ROUND_DOWN)
+      .toFixed()
+
+    const createResp = await createPrepayOrderMintMrc20({
+      amount: humanAmount,
       originTokenId: selectedPair.originTokenId,
       addressType: scriptType,
-      publicKey: publicKey,
-      publicKeySign: publicKeySign,
+      publicKey,
+      publicKeySign,
       publicKeyReceive,
-      publicKeyReceiveSign: publicKeyReceiveSign,
+      publicKeyReceiveSign,
     })
 
-  const needRawTx = btcWallet.getScriptType() === ScriptType.P2PKH
-  const utxos = await getBtcUtxos(btcWallet.getAddress(), needRawTx, false)
-  const mrc20Utxos = await getMRC20Utxos(btcWallet.getAddress(), selectedPair.originTokenId, needRawTx)
-  const { commitTx, revealTx } = btcWallet.signTx(SignType.MRC20_TRANSFER, {
-    utxos,
-    amount: new Decimal(mintAmount).div(10 ** selectedPair.decimals).toFixed(),
-    flag: 'metaid',
-    commitFeeRate: feeRate,
-    revealFeeRate: feeRate,
-    mrc20Utxos,
-    body: JSON.stringify([
-      {
-        vout: 1,
-        id: selectedPair.originTokenId,
-        amount: new Decimal(mintAmount).div(10 ** selectedPair.decimals).toFixed(),
-      },
-    ]),
-    revealAddr: bridgeAddress,
-    service:
-      bridgeRuleServiceAddress && bridgeRuleServiceMintFee
-        ? {
-            address: bridgeRuleServiceAddress,
-            satoshis: bridgeRuleServiceMintFee,
-          }
-        : undefined,
-  })
+    const {
+      orderId,
+      bridgeAddress,
+      btcFeeAddress,
+      btcFeeSats,
+      bridgeRuleServiceAddress,
+      bridgeRuleServiceMintFee,
+    } = createResp
 
-  const submitPrepayOrderMintDto = {
-    orderId,
-    txHexList: [commitTx.rawTx, revealTx.rawTx],
+    const serviceAddress = btcFeeAddress || bridgeRuleServiceAddress
+    const serviceFeeSats = Number(btcFeeSats ?? bridgeRuleServiceMintFee ?? 0)
+    const effectiveFeeRate = Math.max(1, Math.ceil(Number(feeRate || 2)))
+
+    const needRawTx = btcWallet.getScriptType() === ScriptType.P2PKH
+    const utxos = await getBtcUtxos(btcWallet.getAddress(), needRawTx, false)
+    const mrc20Utxos = await getMRC20Utxos(btcWallet.getAddress(), selectedPair.originTokenId, needRawTx)
+
+    const { commitTx, revealTx } = btcWallet.signTx(SignType.MRC20_TRANSFER, {
+      utxos,
+      amount: humanAmount,
+      flag: 'metaid',
+      commitFeeRate: effectiveFeeRate,
+      revealFeeRate: effectiveFeeRate,
+      mrc20Utxos,
+      body: JSON.stringify([
+        {
+          vout: 1,
+          id: selectedPair.originTokenId,
+          amount: humanAmount,
+        },
+      ]),
+      revealAddr: bridgeAddress,
+      service:
+        serviceAddress && serviceFeeSats > 0
+          ? {
+              address: serviceAddress,
+              satoshis: String(serviceFeeSats),
+            }
+          : undefined,
+    })
+
+    await submitPrepayOrderMintMrc20({
+      orderId,
+      txHexList: [commitTx.rawTx, revealTx.rawTx],
+    })
+
+    return { txId: revealTx.txId, recipient: bridgeAddress }
+  } catch (error) {
+    throw new Error(extractErrMsg(error))
+  }
+}
+
+async function signDualChainRedeem(params: {
+  redeemAmount: string
+  selectedPair: assetReqReturnType
+  bridgeAddress: string
+  mvcFeeSats: number
+  mvcFeeAddress: string
+  btcFeeSats: number
+  btcFeeAddress: string
+  btcWallet: BtcWallet
+  btcFeeRate: number
+}): Promise<{
+  txid: string
+  txHexList: string[]
+  mvcFeeTxHex?: string
+  btcFeeTxHex?: string
+}> {
+  const {
+    redeemAmount,
+    selectedPair,
+    bridgeAddress,
+    mvcFeeSats,
+    mvcFeeAddress,
+    btcFeeSats,
+    btcFeeAddress,
+    btcWallet,
+    btcFeeRate,
+  } = params
+
+  const tasks: TransferTask[] = []
+  const needMvcFee = mvcFeeSats > 0 && Boolean(mvcFeeAddress)
+  if (needMvcFee) {
+    tasks.push({
+      receivers: [
+        {
+          address: mvcFeeAddress,
+          amount: String(mvcFeeSats),
+          decimal: '8',
+        },
+      ],
+    })
   }
 
-  await submitPrepayOrderMintMrc20(submitPrepayOrderMintDto)
+  const targetDecimals = Math.max(0, selectedPair.decimals - selectedPair.trimDecimals)
+  tasks.push({
+    codehash: selectedPair.targetTokenCodeHash,
+    genesis: selectedPair.targetTokenGenesis,
+    receivers: [
+      {
+        address: bridgeAddress,
+        amount: redeemAmount,
+        decimal: String(targetDecimals),
+      },
+    ],
+  })
 
-  return { txId: commitTx.txId, recipient: bridgeAddress }
+  // 1. Local MVC signing with broadcast: false (chains SPACE fee change UTXO -> FT transfer)
+  const mvcRes = await sendToken({
+    broadcast: false,
+    tasks,
+  })
+  const mvcFeeTxHex = needMvcFee ? mvcRes.res[0]?.txHex : undefined
+  const ftRes = needMvcFee ? mvcRes.res[1] : mvcRes.res[0]
+  if (!ftRes || !ftRes.txHex || !ftRes.txid) {
+    throw new Error('Failed to build MVC FT redeem transaction')
+  }
+  const txHexList = ftRes.routeCheckTxHex ? [ftRes.routeCheckTxHex, ftRes.txHex] : [ftRes.txHex]
+
+  // 2. Local BTC fee signing without broadcasting
+  let btcFeeTxHex: string | undefined
+  if (btcFeeSats > 0 && btcFeeAddress) {
+    const needRawTx = btcWallet.getScriptType() === ScriptType.P2PKH
+    const btcUtxos = await getBtcUtxos(btcWallet.getAddress(), needRawTx, false)
+    const effectiveFeeRate = Math.max(1, Math.ceil(Number(btcFeeRate || 2)))
+    const signedBtcFee = btcWallet.signTx(SignType.SEND, {
+      utxos: btcUtxos,
+      outputs: [
+        {
+          address: btcFeeAddress,
+          satoshis: Number(btcFeeSats),
+        },
+      ],
+      feeRate: effectiveFeeRate,
+    })
+    btcFeeTxHex = signedBtcFee.rawTx
+  }
+
+  return {
+    txid: ftRes.txid,
+    txHexList,
+    mvcFeeTxHex,
+    btcFeeTxHex,
+  }
 }
 
 export async function redeemBtc(
-  redeemAmount: number,
+  redeemAmount: number | string,
   selectedPair: assetReqReturnType,
   scriptType: ScriptType,
   btcWallet: BtcWallet,
-  mvcWallet: MvcWallet
+  mvcWallet: MvcWallet,
+  btcFeeRate = 2
 ) {
   try {
     const publicKey = mvcWallet.getPublicKey().toString('hex')
@@ -672,86 +482,108 @@ export async function redeemBtc(
     const publicKeyReceive = btcWallet.getPublicKey().toString('hex')
     const publicKeyReceiveSign = btcWallet.signMessage(publicKeyReceive, 'base64')
 
-    const createPrepayOrderDto = {
-      amount: redeemAmount,
+    const amountStr = String(redeemAmount)
+    const createResp = await createPrepayOrderRedeemBtc({
+      amount: amountStr,
       originTokenId: selectedPair.originTokenId,
       addressType: scriptType,
       publicKey,
       publicKeySign,
       publicKeyReceive,
       publicKeyReceiveSign,
-    }
-    const createResp = await createPrepayOrderRedeemBtc(createPrepayOrderDto)
-    const { orderId, bridgeAddress } = createResp
-    const { targetTokenCodeHash, targetTokenGenesis, decimals } = selectedPair
-    const res = await sendToken({
-      broadcast: false,
-      tasks: [
-        {
-          codehash: targetTokenCodeHash,
-          genesis: targetTokenGenesis,
-          receivers: [{ address: bridgeAddress, amount: redeemAmount.toString(), decimal: decimals.toString() }],
-        },
-      ],
     })
 
-    const submitPrepayOrderRedeemDto = {
+    const {
       orderId,
-      txid: res.res[0].txid,
-      txHexList: [res.res[0].routeCheckTxHex, res.res[0].txHex],
-    }
-    await sleep(3000)
-    await submitPrepayOrderRedeemBtc(submitPrepayOrderRedeemDto)
+      bridgeAddress,
+      mvcFeeSats = 0,
+      mvcFeeAddress = '',
+      btcFeeSats = 0,
+      btcFeeAddress = '',
+    } = createResp
 
-    return { txId: res.res[0].txid, recipient: bridgeAddress }
+    const signed = await signDualChainRedeem({
+      redeemAmount: amountStr,
+      selectedPair,
+      bridgeAddress,
+      mvcFeeSats: Number(mvcFeeSats || 0),
+      mvcFeeAddress,
+      btcFeeSats: Number(btcFeeSats || 0),
+      btcFeeAddress,
+      btcWallet,
+      btcFeeRate,
+    })
+
+    await submitPrepayOrderRedeemBtc({
+      orderId,
+      txid: signed.txid,
+      txHexList: signed.txHexList,
+      mvcFeeTxHex: signed.mvcFeeTxHex,
+      btcFeeTxHex: signed.btcFeeTxHex,
+    })
+
+    return { txId: signed.txid, recipient: bridgeAddress }
   } catch (error) {
-    throw new Error(error as any)
+    throw new Error(extractErrMsg(error))
   }
 }
 
 export async function redeemMrc20(
-  redeemAmount: number,
+  redeemAmount: number | string,
   selectedPair: assetReqReturnType,
   scriptType: ScriptType,
   btcWallet: BtcWallet,
-  mvcWallet: MvcWallet
+  mvcWallet: MvcWallet,
+  btcFeeRate = 2
 ) {
   try {
     const publicKey = mvcWallet.getPublicKey().toString('hex')
     const publicKeySign = mvcWallet.signMessage(publicKey, 'base64')
     const publicKeyReceive = btcWallet.getPublicKey().toString('hex')
     const publicKeyReceiveSign = btcWallet.signMessage(publicKeyReceive, 'base64')
-    const createPrepayOrderDto = {
-      amount: redeemAmount,
+
+    const amountStr = String(redeemAmount)
+    const createResp = await createPrepayOrderRedeemMrc20({
+      amount: amountStr,
       originTokenId: selectedPair.originTokenId,
       addressType: scriptType,
       publicKey,
       publicKeySign,
       publicKeyReceive,
       publicKeyReceiveSign,
-    }
-    const createResp = await createPrepayOrderRedeemMrc20(createPrepayOrderDto)
-    const { orderId, bridgeAddress } = createResp
-    const { targetTokenCodeHash, targetTokenGenesis, decimals } = selectedPair
-    const res = await sendToken({
-      broadcast: false,
-      tasks: [
-        {
-          codehash: targetTokenCodeHash,
-          genesis: targetTokenGenesis,
-          receivers: [{ address: bridgeAddress, amount: redeemAmount.toString(), decimal: decimals.toString() }],
-        },
-      ],
     })
-    const submitPrepayOrderRedeemDto = {
+
+    const {
       orderId,
-      txid: res.res[0].txid,
-      txHexList: [res.res[0].routeCheckTxHex, res.res[0].txHex],
-    }
-    await sleep(3000)
-    await submitPrepayOrderRedeemMrc20(submitPrepayOrderRedeemDto)
-    return { txId: res.res[0].txid, recipient: bridgeAddress }
+      bridgeAddress,
+      mvcFeeSats = 0,
+      mvcFeeAddress = '',
+      btcFeeSats = 0,
+      btcFeeAddress = '',
+    } = createResp
+
+    const signed = await signDualChainRedeem({
+      redeemAmount: amountStr,
+      selectedPair,
+      bridgeAddress,
+      mvcFeeSats: Number(mvcFeeSats || 0),
+      mvcFeeAddress,
+      btcFeeSats: Number(btcFeeSats || 0),
+      btcFeeAddress,
+      btcWallet,
+      btcFeeRate,
+    })
+
+    await submitPrepayOrderRedeemMrc20({
+      orderId,
+      txid: signed.txid,
+      txHexList: signed.txHexList,
+      mvcFeeTxHex: signed.mvcFeeTxHex,
+      btcFeeTxHex: signed.btcFeeTxHex,
+    })
+
+    return { txId: signed.txid, recipient: bridgeAddress }
   } catch (error) {
-    throw new Error(error as any)
+    throw new Error(extractErrMsg(error))
   }
 }

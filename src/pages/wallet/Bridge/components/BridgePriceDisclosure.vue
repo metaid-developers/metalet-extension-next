@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import Decimal from 'decimal.js'
+import { computed } from 'vue'
 import { ChevronDownIcon } from 'lucide-vue-next'
 import { Disclosure, DisclosureButton, DisclosurePanel } from '@headlessui/vue'
 
@@ -25,6 +24,10 @@ const props = defineProps({
     type: String,
     required: false,
   },
+  totalFee: {
+    type: String,
+    required: false,
+  },
   decimal: {
     type: Number,
     required: false,
@@ -35,31 +38,23 @@ const props = defineProps({
   },
 })
 
-const serviceFee = ref(new Decimal(props.serviceFee || 0).toFixed(props.decimal || 0))
-const networkFee = ref(new Decimal(props.networkFee || 0).toFixed(props.decimal || 0))
-const totalFee = ref(new Decimal(props.networkFee || 0).add(props.serviceFee || 0).toFixed(props.decimal || 0))
+const serviceFeeDisplay = computed(() => props.serviceFee || '--')
+const networkFeeDisplay = computed(() => props.networkFee || '--')
+const totalFeeDisplay = computed(() => props.totalFee || props.serviceFee || '--')
 </script>
 
 <template>
-  <div class="">
+  <div>
     <Disclosure v-slot="{ open }" as="div" :default-open="true" class="mt-2 rounded-2xl border border-gray-soft p-4">
       <div class="text-zinc-500" v-if="calculating">Calculating...</div>
       <template v-else>
         <DisclosureButton class="flex w-full items-center justify-between text-xs focus:outline-none lg:text-sm">
           <div class="space-y-1">
             <div class="flex items-center gap-2">
-              <div class="">{{ `1 ${token1Symbol}` }}</div>
-              <div>≈</div>
-              <div class="">
-                {{ `1 ${token2Symbol}` }}
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="">{{ `1 ${token2Symbol}` }}</div>
-              <div>≈</div>
-              <div class="">
-                {{ `1 ${token1Symbol}` }}
-              </div>
+              <div>{{ `1 ${token1Symbol}` }}</div>
+              <div>=</div>
+              <div>{{ `1 ${token2Symbol}` }}</div>
+              <span class="text-[11px] text-zinc-400">(1:1 Full Arrival)</span>
             </div>
           </div>
 
@@ -77,23 +72,28 @@ const totalFee = ref(new Decimal(props.networkFee || 0).add(props.serviceFee || 
           >
             <DisclosurePanel class="mt-4 flex flex-col gap-2 border-t border-gray-soft pt-4 text-xs lg:text-sm" static>
               <div class="flex w-full items-center justify-between">
+                <span class="label">Token deduction</span>
+                <div class="text-right text-xs text-zinc-500 lg:text-sm">0</div>
+              </div>
+
+              <div class="flex w-full items-center justify-between">
                 <span class="label">Service fee</span>
-                <div class="text-right text-xs text-zinc-500 lg:text-sm" v-if="serviceFee">
-                  {{ `${serviceFee} ${symbol}` }}
+                <div class="text-right text-xs text-zinc-500 lg:text-sm">
+                  {{ serviceFeeDisplay }}
                 </div>
               </div>
 
               <div class="flex w-full items-center justify-between">
-                <span class="label">Network fee</span>
-                <div class="text-right text-xs text-zinc-500 lg:text-sm" v-if="networkFee">
-                  {{ `${networkFee} ${symbol}` }}
+                <span class="label">Est. network fee</span>
+                <div class="text-right text-xs text-zinc-500 lg:text-sm">
+                  {{ networkFeeDisplay }}
                 </div>
               </div>
 
               <div class="flex w-full items-center justify-between">
-                <span class="label">Total fee</span>
-                <div class="text-right text-xs text-zinc-500 lg:text-sm" v-if="totalFee">
-                  {{ `${totalFee} ${symbol}` }}
+                <span class="label">Est. total fee</span>
+                <div class="text-right text-xs text-zinc-500 lg:text-sm">
+                  {{ totalFeeDisplay }}
                 </div>
               </div>
             </DisclosurePanel>

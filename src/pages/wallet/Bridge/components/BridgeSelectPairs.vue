@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import AssetLogo from '@/components/AssetLogo.vue'
 import { assetReqReturnType } from '@/queries/types/bridge'
 import { CheckIcon, ChevronDownIcon } from 'lucide-vue-next'
@@ -13,7 +13,7 @@ const props = defineProps<{
 
 const { getIcon } = useIconsStore()
 
-const selectedPair = defineModel('selectedPair', { type: Object })
+const selectedPair = defineModel<assetReqReturnType | undefined>('selectedPair', { type: Object })
 
 const bridgePairs = computed(() => props.bridgePairs)
 
@@ -26,21 +26,12 @@ function selectBridgePair(pairId: string) {
 
 function getCoinCategory(type: string) {
   switch (type) {
-    case 'BTC': {
+    case 'BTC':
       return CoinCategory.Native
-    }
-    case 'MRC20': {
+    case 'MRC20':
       return CoinCategory.MRC20
-    }
-    case 'BRC20': {
-      return CoinCategory.BRC20
-    }
-    case 'RUNES': {
-      return CoinCategory.Runes
-    }
-    default: {
+    default:
       return CoinCategory.MetaContract
-    }
   }
 }
 
@@ -48,6 +39,13 @@ watch(
   bridgePairs,
   (newData) => {
     if (newData && newData.length > 0) {
+      if (selectedPair.value) {
+        const existing = newData.find((item) => item.originTokenId === selectedPair.value?.originTokenId)
+        if (existing) {
+          selectedPair.value = existing
+          return
+        }
+      }
       selectedPair.value = newData[0]
     }
   },
@@ -87,7 +85,7 @@ watch(
           />
         </div>
 
-        <span v-if="selectedPair.network !== 'RUNES'" class="font-bold ml-1 text-left uppercase text-blue-primary">
+        <span class="font-bold ml-1 text-left uppercase text-blue-primary">
           ${{ selectedPair.originSymbol }}-{{ selectedPair.targetSymbol }}
         </span>
 
@@ -123,7 +121,7 @@ watch(
                 class="size-5 text-xs z-10"
                 :symbol="pair.originSymbol"
                 :type="pair.network === 'BTC' ? undefined : 'network'"
-                :logo="getIcon(getCoinCategory(selectedPair.network), pair.originSymbol)"
+                :logo="getIcon(getCoinCategory(pair.network), pair.originSymbol)"
               />
               <AssetLogo
                 chain="mvc"

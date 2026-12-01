@@ -8,8 +8,9 @@ import { calcBalance } from '@/lib/formatters'
 import BridgeHistory from './BridgeHistory.vue'
 import { SwapType } from '@/queries/runes/swap'
 import GoToMerge from '@/components/GoToMerge.vue'
-import { useBridgeInfoQuery } from '@/queries/bridge'
-import { useBTCBalanceQuery } from '@/queries/balance'
+import { SymbolTicker } from '@/lib/asset-symbol'
+import { useBridgeFeeQuoteQuery, useBridgeInfoQuery } from '@/queries/bridge'
+import { useBTCBalanceQuery, useBalanceQuery } from '@/queries/balance'
 import { CoinCategory } from '@/queries/exchange-rates'
 import BridgeSelectPairs from './BridgeSelectPairs.vue'
 import { computed, ref, toRaw, watchEffect } from 'vue'
@@ -22,8 +23,15 @@ import { Chain, ScriptType } from '@metalet/utxo-wallet-service'
 import { useChainWalletsStore } from '@/stores/ChainWalletsStore'
 import { QuestionMarkCircleIcon } from '@heroicons/vue/24/outline'
 import { useBTCUtxosQuery, useMVCUtxosQuery } from '@/queries/utxos'
-import { ArrowDownIcon, ArrowUpDownIcon, Loader2Icon } from 'lucide-vue-next'
-import { calcMintBtcInfo, calcRedeemBtcInfo, mintBtc, redeemBtc } from '@/lib/bridge-utils'
+import { ArrowDownIcon, ArrowUpDownIcon, Loader2Icon, AlertCircleIcon } from 'lucide-vue-next'
+import {
+  BRIDGE_MINT_PAUSED_MESSAGE,
+  calcMintBtcInfo,
+  calcRedeemBtcInfo,
+  formatSat,
+  mintBtc,
+  redeemBtc,
+} from '@/lib/bridge-utils'
 import { Protocol } from '@/lib/types/protocol'
 
 const open = ref(false)
@@ -33,6 +41,7 @@ const hasAmount = ref(false)
 const hasEnough = ref(false)
 const serviceFee = ref<string>()
 const networkFee = ref<string>()
+const totalFee = ref<string>()
 const flippedControl = ref(false)
 const calculatingPay = ref(false)
 const token1Amount = ref<string>()
@@ -43,13 +52,16 @@ const currentRateFee = ref<number>()
 const calculatingReceive = ref(false)
 const bridgeType = ref<SwapType>('1x')
 const flipped = computed(() => ['2x', 'x1'].includes(bridgeType.value))
+const direction = computed<'mint' | 'redeem'>(() => (flipped.value ? 'redeem' : 'mint'))
 const calculating = computed(() => calculatingPay.value || calculatingReceive.value)
 
 const { getAddress, currentBTCWallet, currentMVCWallet } = useChainWalletsStore()
 
 const btcAddress = getAddress(Chain.BTC)
 const mvcAddress = getAddress(Chain.MVC)
+const spaceSymbol = ref<SymbolTicker>('SPACE')
 const selectedPair = ref<assetReqReturnType>()
+const originTokenId = computed(() => selectedPair.value?.originTokenId || '')
 const genesis = computed(() => selectedPair.value?.targetTokenGenesis || '')
 const codeHash = computed(() => selectedPair.value?.targetTokenCodeHash || '')
 
@@ -66,10 +78,18 @@ const { data: mvcUtxos } = useMVCUtxosQuery(mvcAddress, {
 const { data: bridgePairInfo } = useBridgeInfoQuery()
 const bridgePairs = computed(() => bridgePairInfo.value?.assetList.filter((item) => item.network === 'BTC'))
 
+const { data: feeQuote } = useBridgeFeeQuoteQuery('BTC', direction, originTokenId, {
+  enabled: computed(() => !!selectedPair.value),
+})
+
 const { data: balance } = useBTCBalanceQuery(btcAddress, {
   useUnconfirmed: false,
   enabled: computed(() => !!btcAddress.value),
   needRawTx: currentBTCWallet.value?.getScriptType() === ScriptType.P2PKH,
+})
+
+const { data: spaceBalance } = useBalanceQuery(mvcAddress, spaceSymbol, {
+  enabled: computed(() => !!mvcAddress.value),
 })
 
 const btcAsset = computed(() => {
@@ -96,7 +116,7 @@ const metaContractAsset = computed(() => {
       isNative: false,
       chain: 'mvc',
       queryable: true,
-      decimal: 0,
+      decimal: 8,
       balance: {
         confirmed: new Decimal(0),
         unconfirmed: new Decimal(0),
@@ -119,7 +139,74 @@ const sourceSymbol = computed(() => {
   return bridgeType.value.includes('1') ? btcAsset.value.symbol : (metaContractAsset.value?.symbol ?? '')
 })
 
+const isMintPaused = computed(() => {
+  if (flipped.value) return false
+  return Boolean(bridgePairInfo.value?.mintPaused || selectedPair.value?.isEnableMint === false)
+})
+
+const mintPausedText = computed(() => {
+  return bridgePairInfo.value?.mintPausedMessage || BRIDGE_MINT_PAUSED_MESSAGE
+})
+
+const serviceFeeSummary = computed(() => {
+  if (!flipped.value) {
+    const sats = Number(feeQuote.value?.btcFeeSats ?? 800)
+    return `${formatSat(sats, 8)} BTC`
+  }
+  const mvcSats = Number(feeQuote.value?.mvcFeeSats ?? 50000)
+  const btcSats = Number(feeQuote.value?.btcFeeSats ?? 880)
+  return `${formatSat(mvcSats, 8)} SPACE + ${formatSat(btcSats, 8)} BTC`
+})
+
+/**
+ * Dual-chain native coin balance validation:
+ * - Mint: checks BTC covers principal + BTC bridge fee + BTC miner fee (0 SPACE allowed).
+ * - Redeem: checks WBTC balance AND SPACE balance AND BTC balance!
+ */
+const gasWarningMessage = computed(() => {
+  if (!sourceAmount.value || Number(sourceAmount.value) <= 0) return ''
+  const availBtcSats = balance.value?.total ? Number(balance.value.total.toFixed(0)) : 0
+  const availSpaceSats = spaceBalance.value?.total ? Number(spaceBalance.value.total.toFixed(0)) : 0
+  const btcRate = Math.max(
+    1,
+    Math.ceil(Number(currentRateFee.value || feeQuote.value?.btcFeeRate || bridgePairInfo.value?.feeBtc || 2))
+  )
+
+  if (!flipped.value) {
+    const principalSats = Number(sourceAmount.value)
+    const bridgeFeeSats = Number(feeQuote.value?.btcFeeSats ?? 800)
+    const estMinerSats = Math.ceil(180 * btcRate)
+    const requiredBtc = principalSats + bridgeFeeSats + estMinerSats
+    if (availBtcSats < requiredBtc) {
+      return `Insufficient BTC for amount + bridge & miner fee (need ~${formatSat(requiredBtc, 8)} BTC)`
+    }
+    return ''
+  }
+
+  const mvcFeeSats = Number(feeQuote.value?.mvcFeeSats ?? 50000)
+  const requiredSpace = mvcFeeSats + 6000
+  if (availSpaceSats < requiredSpace) {
+    return `Insufficient SPACE for Redeem fee: need >= ${formatSat(requiredSpace, 8)} SPACE, available ${formatSat(availSpaceSats, 8)} SPACE`
+  }
+
+  const btcFeeSats = Number(feeQuote.value?.btcFeeSats ?? 880)
+  const requiredBtc = btcFeeSats + Math.ceil(150 * btcRate)
+  if (availBtcSats < requiredBtc) {
+    return `Insufficient BTC for Redeem payout fee: need >= ${formatSat(requiredBtc, 8)} BTC, available ${formatSat(availBtcSats, 8)} BTC`
+  }
+
+  return ''
+})
+
 const bridge = async () => {
+  if (isMintPaused.value) {
+    toast({ toastType: 'fail', title: mintPausedText.value })
+    return
+  }
+  if (gasWarningMessage.value) {
+    toast({ toastType: 'fail', title: gasWarningMessage.value })
+    return
+  }
   loading.value = true
   try {
     if (
@@ -130,39 +217,41 @@ const bridge = async () => {
       currentMVCWallet.value &&
       metaContractAsset.value
     ) {
-      const { txId, recipient } = bridgeType.value.includes('1')
+      const effectiveFeeRate = Number(currentRateFee.value || bridgePairInfo.value.feeBtc || 2)
+      const { txId, recipient } = !flipped.value
         ? await mintBtc(
-            new Decimal(sourceAmount.value).toNumber(),
+            sourceAmount.value,
             selectedPair.value.originTokenId,
             currentBTCWallet.value.getScriptType(),
             currentBTCWallet.value,
             currentMVCWallet.value,
-            bridgePairInfo.value.feeBtc
+            effectiveFeeRate
           )
         : await redeemBtc(
-            new Decimal(sourceAmount.value).toNumber(),
+            sourceAmount.value,
             selectedPair.value,
             currentBTCWallet.value.getScriptType(),
             currentBTCWallet.value,
-            currentMVCWallet.value
+            currentMVCWallet.value,
+            effectiveFeeRate
           )
 
       router.replace({
         name: 'SendSuccess',
         params: {
           txId,
-          chain: bridgeType.value.includes('1') ? btcAsset.value.chain : metaContractAsset.value.chain,
-          symbol: bridgeType.value.includes('1') ? btcAsset.value.symbol : metaContractAsset.value.symbol,
+          chain: !flipped.value ? btcAsset.value.chain : metaContractAsset.value.chain,
+          symbol: !flipped.value ? btcAsset.value.symbol : metaContractAsset.value.symbol,
           amount: new Decimal(sourceAmount.value)
-            .div(10 ** (bridgeType.value.includes('1') ? btcAsset.value.decimal : metaContractAsset.value.decimal))
+            .div(10 ** (!flipped.value ? btcAsset.value.decimal : metaContractAsset.value.decimal))
             .toFixed(),
           address: recipient,
-          coinCategory: bridgeType.value.includes('1') ? CoinCategory.Native : CoinCategory.MetaContract,
+          coinCategory: !flipped.value ? CoinCategory.Native : CoinCategory.MetaContract,
         },
       })
     }
   } catch (err: any) {
-    toast({ toastType: 'fail', title: err?.message || err })
+    toast({ toastType: 'fail', title: err?.message || String(err) })
   } finally {
     loading.value = false
   }
@@ -178,6 +267,12 @@ const conditions = ref<
   }[]
 >([
   {
+    condition: 'mint-paused',
+    message: BRIDGE_MINT_PAUSED_MESSAGE,
+    priority: 0,
+    met: false,
+  },
+  {
     condition: 'enter-amount',
     message: 'Enter an amount',
     priority: 1,
@@ -190,26 +285,32 @@ const conditions = ref<
     met: false,
   },
   {
+    condition: 'insufficient-gas',
+    message: 'Insufficient native gas fee',
+    priority: 3,
+    met: false,
+  },
+  {
     condition: 'merge-utxo',
     message: 'Please merge your utxos',
-    priority: 3,
+    priority: 4,
     met: false,
   },
   {
     condition: 'less-than-threshold',
     message: 'Amount too small',
-    priority: 4,
+    priority: 5,
     met: false,
   },
   {
     condition: 'more-than-threshold',
     message: 'Amount too large',
-    priority: 5,
+    priority: 6,
     met: false,
   },
 ])
 
-const hasUnmet = computed(() => conditions.value.some((c) => !c.met))
+const hasUnmet = computed(() => conditions.value.some((c) => c.met))
 const unmet = computed(() => conditions.value.filter((c) => c.met).sort((a, b) => a.priority - b.priority)[0])
 
 const flipAsset = async () => {
@@ -241,48 +342,68 @@ const flipAsset = async () => {
 }
 
 watchEffect(() => {
-  if (!sourceAmount.value) {
-    token1Amount.value = undefined
-    token2Amount.value = undefined
-  } else {
-    calculatingReceive.value = true
-    try {
-      const info = bridgeType.value.includes('1')
-        ? calcMintBtcInfo(Number(sourceAmount.value), bridgePairInfo.value!)
-        : calcRedeemBtcInfo(Number(sourceAmount.value), bridgePairInfo.value!)
-
-      serviceFee.value = info.bridgeFee.toString()
-      networkFee.value = info.minerFee.toString()
-      if (bridgeType.value.includes('1')) {
-        token2Amount.value = new Decimal(10)
-          .pow(metaContractAsset.value?.decimal || 0)
-          .mul(info.receiveAmount)
-          .toFixed()
-      } else {
-        token1Amount.value = new Decimal(10).pow(btcAsset.value.decimal).mul(info.receiveAmount).toFixed()
-      }
-    } catch {
-      if (bridgeType.value.includes('1')) {
-        token2Amount.value = undefined
-      } else {
-        token1Amount.value = undefined
-      }
-    } finally {
-      calculatingReceive.value = false
+  if (!sourceAmount.value || !bridgePairInfo.value) {
+    if (!sourceAmount.value) {
+      token1Amount.value = undefined
+      token2Amount.value = undefined
     }
+    return
+  }
+
+  calculatingReceive.value = true
+  try {
+    const info = !flipped.value
+      ? calcMintBtcInfo(sourceAmount.value, bridgePairInfo.value, feeQuote.value, currentRateFee.value)
+      : calcRedeemBtcInfo(sourceAmount.value, bridgePairInfo.value, feeQuote.value, currentRateFee.value)
+
+    serviceFee.value = info.bridgeFee
+    networkFee.value = info.minerFee
+    totalFee.value = info.totalFee
+
+    // 1:1 full amount arrival
+    if (!flipped.value) {
+      token2Amount.value = new Decimal(10)
+        .pow(metaContractAsset.value?.decimal || 8)
+        .mul(info.receiveAmount)
+        .toFixed(0)
+    } else {
+      token1Amount.value = new Decimal(10).pow(btcAsset.value.decimal).mul(info.receiveAmount).toFixed(0)
+    }
+  } catch {
+    if (!flipped.value) {
+      token2Amount.value = undefined
+    } else {
+      token1Amount.value = undefined
+    }
+  } finally {
+    calculatingReceive.value = false
   }
 })
 
 watchEffect(() => {
   conditions.value.forEach((c) => {
+    if (c.condition === 'mint-paused') {
+      c.met = isMintPaused.value
+      c.message = mintPausedText.value
+    }
     if (c.condition === 'enter-amount') {
-      c.met = !sourceAmount.value
+      c.met = !sourceAmount.value || Number(sourceAmount.value) <= 0
     }
     if (c.condition === 'insufficient-balance') {
       c.met = !hasEnough.value
     }
+    if (c.condition === 'insufficient-gas') {
+      c.met = Boolean(gasWarningMessage.value)
+      if (gasWarningMessage.value) {
+        c.message = flipped.value
+          ? gasWarningMessage.value.includes('SPACE')
+            ? 'Insufficient SPACE for fee'
+            : 'Insufficient BTC for fee'
+          : 'Insufficient BTC for fee'
+      }
+    }
     if (c.condition === 'merge-utxo') {
-      c.met = bridgeType.value === '1x' ? (btcUtxos.value?.length || 0) >= 50 : (mvcUtxos.value?.length || 0) >= 5
+      c.met = !flipped.value ? (btcUtxos.value?.length || 0) >= 50 : (mvcUtxos.value?.length || 0) >= 5
     }
     if (c.condition === 'less-than-threshold') {
       c.met = lessThanThreshold.value
@@ -297,7 +418,7 @@ watchEffect(() => {
 <template>
   <div class="flex flex-col items-center gap-y-4">
     <div class="flex flex-row-reverse w-full items-center justify-between h-8">
-      <BridgeHistory protocolType="btc" :bridgeType="bridgeType === '1x' ? 'mint' : 'redeem'" />
+      <BridgeHistory protocolType="btc" :bridgeType="!flipped ? 'mint' : 'redeem'" />
       <BridgeSelectPairs :bridgePairs="bridgePairs" v-model:selectedPair="selectedPair" />
     </div>
     <div class="w-full">
@@ -330,7 +451,7 @@ watchEffect(() => {
         @has-amount="(_hasAmount: boolean) => (hasAmount = _hasAmount)"
         @has-enough="(_hasEnough: boolean) => (hasEnough = _hasEnough)"
         @more-than-threshold="(_moreThanThreshold: boolean) => (moreThanThreshold = _moreThanThreshold)"
-        @less-than-threshold="(_lessThanThreshold: boolean) => (moreThanThreshold = _lessThanThreshold)"
+        @less-than-threshold="(_lessThanThreshold: boolean) => (lessThanThreshold = _lessThanThreshold)"
       />
 
       <div class="relative z-30 my-0.5 flex h-0 justify-center">
@@ -374,6 +495,7 @@ watchEffect(() => {
       <BridgePriceDisclosure
         :service-fee="serviceFee"
         :network-fee="networkFee"
+        :total-fee="totalFee"
         :symbol="btcAsset.symbol"
         :calculating="calculating"
         :decimal="btcAsset.decimal"
@@ -384,9 +506,26 @@ watchEffect(() => {
 
       <BridgeFrictionStats
         @fee-rate-onchange="(_currentRateFee: number) => (currentRateFee = _currentRateFee)"
-        :limit-minimum="calcBalance(Number(bridgePairInfo?.amountLimitMinimum), btcAsset.decimal, sourceSymbol)"
-        :limit-maximum="calcBalance(Number(bridgePairInfo?.amountLimitMaximum), btcAsset.decimal, sourceSymbol)"
+        :service-fee-summary="serviceFeeSummary"
+        :limit-minimum="calcBalance(Number(bridgePairInfo?.amountLimitMinimum || 0), btcAsset.decimal, sourceSymbol)"
+        :limit-maximum="calcBalance(Number(bridgePairInfo?.amountLimitMaximum || 0), btcAsset.decimal, sourceSymbol)"
       />
+    </div>
+
+    <div
+      v-if="isMintPaused"
+      class="flex w-full items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800"
+    >
+      <AlertCircleIcon class="h-4 w-4 shrink-0 text-amber-600" />
+      <span>{{ mintPausedText }}</span>
+    </div>
+
+    <div
+      v-if="gasWarningMessage"
+      class="flex w-full items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800"
+    >
+      <AlertCircleIcon class="h-4 w-4 shrink-0 text-amber-600" />
+      <span>{{ gasWarningMessage }}</span>
     </div>
 
     <RunesMainBtn class="disabled" v-if="calculating" :disabled="true">
@@ -404,11 +543,11 @@ watchEffect(() => {
     <RunesMainBtn v-else @click="bridge">Bridge</RunesMainBtn>
 
     <RouterLink
-      :to="`/settings/toolkit/${bridgeType === '1x' ? 'btc' : 'space'}-merge`"
-      v-if="unmet?.priority === 3"
+      :to="`/settings/toolkit/${!flipped ? 'btc' : 'space'}-merge`"
+      v-if="unmet?.condition === 'merge-utxo'"
       class="text-xs underline text-gray-primary flex items-center gap-x-1"
     >
-      <span>Go to {{ bridgeType === '1x' ? 'BTC' : 'MVC' }} Merge</span>
+      <span>Go to {{ !flipped ? 'BTC' : 'MVC' }} Merge</span>
       <QuestionMarkCircleIcon
         class="w-3.5"
         v-tooltip="'Too many UTXOs can cause transaction failures. Please use the tool to merge these UTXOs.'"

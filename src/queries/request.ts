@@ -73,15 +73,19 @@ async function request<T = any>(url: string, options: RequestOption): Promise<T>
   }
 
   const response = await fetch(url, options)
-  if (!response.ok) {
-    throw new Error(response.statusText)
-  }
   const data = await response.text()
+  let parsed: any = data
   try {
-    return JSON.parse(data)
-  } catch (error) {
-    return data as T
+    parsed = JSON.parse(data)
+  } catch {
+    parsed = data
   }
+  if (!response.ok) {
+    const errMsg =
+      (typeof parsed === 'object' && parsed !== null && (parsed.message || parsed.msg)) || response.statusText
+    throw new Error(errMsg)
+  }
+  return parsed as T
 }
 
 export const createApi = (host: string) => {
@@ -283,12 +287,14 @@ export const swapBRC20Api = <T>(path: string) => {
 interface OctopusResult<T> {
   success: boolean
   data: T
+  msg?: string
+  message?: string
 }
 
 const octopusApiRequest = <T>(url: string, options: RequestOption): Promise<T> =>
   request<OctopusResult<T>>(url, options).then((result) => {
     if (result.success === false) {
-      throw new Error('Octopus API request failed')
+      throw new Error(result.message || result.msg || 'Octopus API request failed')
     }
     return result.data
   })

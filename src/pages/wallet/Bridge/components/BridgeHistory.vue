@@ -16,7 +16,7 @@
         <DialogClose class="right-0 top-0" />
       </DialogHeader>
 
-      <Tabs v-model:value="activeKey" :default-value="items[0].key">
+      <Tabs v-model:value="activeKey" :default-value="items[0]?.key">
         <TabsList class="gap-x-4">
           <TabsTrigger
             v-for="item in items"
@@ -47,7 +47,7 @@ const props = defineProps({
   protocolType: {
     type: String,
     required: true,
-    validator: (value) => ['btc', 'brc20', 'arc20', 'runes', 'mrc20'].includes(value),
+    validator: (value) => ['btc', 'mrc20'].includes(value),
   },
   bridgeType: {
     type: String,
@@ -75,50 +75,30 @@ const items = computed(() => {
       },
     ]
   }
-  if (props.protocolType === 'btc') {
-    return [
-      {
-        key: 'btcToMvc',
-        label: 'BTC To MVC',
-        component: BridgeHistoryPanel,
-        type: 'btcToMvc',
-      },
-      {
-        key: 'mvcToBtc',
-        label: 'MVC To BTC',
-        component: BridgeHistoryPanel,
-        type: 'mvcToBtc',
-      },
-    ]
-  }
-  return []
+  return [
+    {
+      key: 'btcToMvc',
+      label: 'BTC To MVC',
+      component: BridgeHistoryPanel,
+      type: 'btcToMvc',
+    },
+    {
+      key: 'mvcToBtc',
+      label: 'MVC To BTC',
+      component: BridgeHistoryPanel,
+      type: 'mvcToBtc',
+    },
+  ]
 })
 
 watch(
   [() => props.protocolType, () => props.bridgeType],
   () => {
-    let key = ''
     if (props.bridgeType === 'redeem') {
-      key += 'mvcTo'
-      if (props.protocolType === 'btc') {
-        key += 'Btc'
-      }
-      if (props.protocolType === 'brc20') {
-        key += 'Brc20'
-      }
-      if (props.protocolType === 'runes') {
-        key += 'Runes'
-      }
-      if (props.protocolType === 'mrc20') {
-        key += 'Mrc20'
-      }
+      activeKey.value = props.protocolType === 'mrc20' ? 'mvcToMrc20' : 'mvcToBtc'
+    } else {
+      activeKey.value = props.protocolType === 'mrc20' ? 'mrc20ToMvc' : 'btcToMvc'
     }
-
-    if (props.bridgeType === 'mint') {
-      key += props.protocolType
-      key += 'ToMvc'
-    }
-    activeKey.value = key
   },
   { immediate: true }
 )

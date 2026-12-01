@@ -44,21 +44,11 @@ const fetchHistory = async () => {
       isEnd.value = true
     }
     const _list = txList.map((item) => {
-      if (
-        props.type === 'btcToMvc' ||
-        props.type === 'brc20ToMvc' ||
-        props.type === 'runesToMvc' ||
-        props.type === 'mrc20ToMvc'
-      ) {
+      if (props.type === 'btcToMvc' || props.type === 'mrc20ToMvc') {
         item.originNetwork = 'BTC'
         item.targetNetwork = 'MVC'
       }
-      if (
-        props.type === 'mvcToBtc' ||
-        props.type === 'mvcToBrc20' ||
-        props.type === 'mvcToRunes' ||
-        props.type === 'mvcToMrc20'
-      ) {
+      if (props.type === 'mvcToBtc' || props.type === 'mvcToMrc20') {
         item.originNetwork = 'MVC'
         item.targetNetwork = 'BTC'
       }
