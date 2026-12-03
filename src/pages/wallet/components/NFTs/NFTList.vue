@@ -14,22 +14,23 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 const nftType = ref<NFTType>()
 const service = ref<Service>(Object.values(Chain))
 
-getNftType().then((_nftType) => {
-  nftType.value = _nftType
-})
-
-getServiceNetwork().then((_service) => {
-  service.value = _service
-  if (_service.length === Object.values(Chain).length) {
+const syncSelectedNftType = () => {
+  if (!nftType.value || service.value.length === Object.values(Chain).length) {
     return
   }
-  const nft = nfts.find((nft) => nft.name === nftType.value)
-  if (nft && !_service.includes(nft.chain)) {
-    const _nft = nfts.find((_nft) => _nft.chain === _service[0])
-    if (_nft) {
-      nftTypeOnchange(_nft.name as NFTType)
+  const current = nfts.find((nft) => nft.name === nftType.value)
+  if (current && !current.chains.some((chain) => service.value.includes(chain))) {
+    const fallback = nfts.find((nft) => nft.chains.some((chain) => service.value.includes(chain)))
+    if (fallback) {
+      nftTypeOnchange(fallback.name)
     }
   }
+}
+
+Promise.all([getNftType(), getServiceNetwork()]).then(([_nftType, _service]) => {
+  nftType.value = _nftType
+  service.value = _service
+  syncSelectedNftType()
 })
 
 const nftTypeOnchange = (_nftType: NFTType) => {
@@ -56,7 +57,12 @@ const nftTypeOnchange = (_nftType: NFTType) => {
           <!-- <DropdownMenuItem @select="nftTypeOnchange('MetaID PIN')">
             MetaID PIN
           </DropdownMenuItem> -->
-          <DropdownMenuItem @select="nftTypeOnchange('MRC721')">MRC721</DropdownMenuItem>
+          <DropdownMenuItem
+            @select="nftTypeOnchange('MRC721')"
+            v-if="service.includes(Chain.BTC) || service.includes(Chain.MVC)"
+          >
+            MRC721
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

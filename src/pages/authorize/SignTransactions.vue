@@ -7,7 +7,16 @@ const action = actions.SignTransactions
 
 const props = defineProps<{
   params: {
-    transactions: { txComposer: string; message?: string }[]
+    transactions?: {
+      txComposer?: string
+      txHex?: string
+      scriptHex?: string
+      scryptHex?: string
+      inputIndex?: number
+      satoshis?: number
+      sigtype?: number
+      message?: string
+    }[]
   }
 }>()
 </script>
@@ -17,7 +26,7 @@ const props = defineProps<{
 
   <ul class="mt-6 space-y-4">
     <li v-for="access in action.description" :key="access" class="flex items-start gap-x-2">
-      <CheckBadgeIcon class="h-6 w-6 text-blue-primary" />
+      <CheckBadgeIcon class="h-6 w-6 text-blue-primary shrink-0" />
       <div class="text-sm text-gray-700">{{ access }}</div>
     </li>
   </ul>
@@ -31,7 +40,14 @@ const props = defineProps<{
   <div class="mt-4 space-y-4">
     <div v-for="(tx, index) in params?.transactions || []" :key="index" class="rounded bg-white p-2">
       <div class="label mb-1">#{{ index + 1 }}<span v-if="tx.message"> — {{ tx.message }}</span></div>
-      <MvcTxDetail :tx-composer="tx.txComposer" />
+      <MvcTxDetail
+        :tx-composer="tx.txComposer"
+        :tx-hex="tx.txHex"
+        :input-index="tx.inputIndex"
+        :satoshis="tx.satoshis"
+        :script-hex="tx.scriptHex || tx.scryptHex"
+        :sigtype="tx.sigtype"
+      />
     </div>
   </div>
 </template>

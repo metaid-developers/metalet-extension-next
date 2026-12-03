@@ -158,11 +158,14 @@ export async function storageChunk(params: StorageChunkParams) {
 
 type SigningTransaction = {
   txHex: string
-  address: string
+  address?: string
   inputIndex: number
-  scryptHex: string
+  scriptHex: string
+  scryptHex?: string
   satoshis: number
-  sigtype: number
+  sigtype?: number
+  path?: string
+  message?: string
 }
 
 export async function previewTransaction(params: { transaction: SigningTransaction }) {

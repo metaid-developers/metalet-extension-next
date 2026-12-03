@@ -399,6 +399,16 @@ const routes = [
         },
       },
       {
+        name: 'transferMRC721',
+        path: '/nft/mrc721/transfer/:address/:metaPinId',
+        component: () => import('./pages/nfts/TransferMRC721.vue'),
+        meta: {
+          secondaryHeader: true,
+          headerTitle: 'Transfer NFT',
+          noFooter: true,
+        },
+      },
+      {
         name: 'mrc721Collection',
         path: '/nft/mrc721/collection/:pinId',
         component: () => import('./pages/nfts/MRC721Collection.vue'),
