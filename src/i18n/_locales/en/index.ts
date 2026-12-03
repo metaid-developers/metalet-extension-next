@@ -35,6 +35,7 @@ export default {
     Launch: 'Launch',
     Receiver: 'Receiver',
     Amount: 'Amount',
+    Max: 'Max',
     Pending: 'Pending',
     PendingIn: 'Pending In',
     PendingOut: 'Pending Out',

@@ -40,9 +40,19 @@ const selectRateFee = (rateFee: number, index: number) => {
   rateOnChange(rateFee, index)
 }
 
+const customFeeRateInput = ref('')
+
 const selectCustom = () => {
   isCustom.value = true
-  rateOnChange(undefined, -1)
+  const parsed = Number(customFeeRateInput.value)
+  rateOnChange(Number.isFinite(parsed) && parsed > 0 ? parsed : undefined, -1)
+}
+
+const onCustomFeeRateInput = (e: Event) => {
+  const raw = (e.currentTarget as HTMLInputElement).value
+  customFeeRateInput.value = raw
+  const parsed = Number(raw)
+  rateOnChange(Number.isFinite(parsed) && parsed > 0 ? parsed : undefined, -1)
 }
 </script>
 
@@ -98,8 +108,9 @@ const selectCustom = () => {
               min="1"
               type="number"
               placeholder="sat/vB"
+              :value="customFeeRateInput"
               class="border-none focus:outline-none w-full text-xs"
-              @input="(e: Event) => rateOnChange(Number((e.currentTarget as HTMLInputElement).value), -1)"
+              @input="onCustomFeeRateInput"
             />
             <SelectIcon class="absolute top-0 right-0" v-if="isCustom" />
           </FlexBox>

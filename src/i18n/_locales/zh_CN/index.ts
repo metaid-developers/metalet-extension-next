@@ -35,6 +35,7 @@ export default {
     Launch: '启动',
     Receiver: '接收者',
     Amount: '金额',
+    Max: '最大',
     Pending: '待处理',
     PendingIn: '待转入',
     PendingOut: '待转出',
