@@ -25,7 +25,7 @@ export const prettifyBalance = (balance: number, symbol: string = 'SPACE'): stri
   return `${new Decimal(balance).dividedBy(1e8).toDecimalPlaces(8, Decimal.ROUND_HALF_UP).toNumber()} ${symbol}`
 }
 
-export const prettifyBalanceFixed = (balance = 0, symbol: string, decimal = 0, toFixedNum = 8): string => {
+export const prettifyBalanceFixed = (balance: number | string = 0, symbol: string, decimal = 0, toFixedNum = 8): string => {
   return `${new Decimal(balance)
     .div(10 ** decimal)
     .toDecimalPlaces(toFixedNum, Decimal.ROUND_FLOOR)

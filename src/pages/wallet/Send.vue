@@ -4,7 +4,13 @@ import { addSafeUtxo } from '@/lib/utxo'
 import { allAssets } from '@/data/assets'
 import { ref, computed, watch } from 'vue'
 import { Transaction } from 'bitcoinjs-lib'
-import { getBtcUtxos } from '@/queries/utxos'
+import { getSafeSpendableBtcUtxos, useSafeSpendableBtcUtxosQuery } from '@/queries/utxos'
+import {
+  MIN_BTC_SEND_AMOUNT_SATS,
+  buildAndSignBtcSendTx,
+  calculateMaxSendableBtc,
+  formatSatsToBtcString,
+} from '@/lib/btc-send'
 import { useRoute, useRouter } from 'vue-router'
 import { broadcastTx } from '@/queries/transaction'
 import { useIconsStore } from '@/stores/IconsStore'
@@ -18,7 +24,7 @@ import type { TransactionResult } from '@/global-types'
 import { useChainWalletsStore } from '@/stores/ChainWalletsStore'
 import { QuestionMarkCircleIcon } from '@heroicons/vue/24/outline'
 import TransactionResultModal from './components/TransactionResultModal.vue'
-import { Chain, ScriptType, SignType, getAddressFromScript } from '@metalet/utxo-wallet-service'
+import { Chain, ScriptType, getAddressFromScript } from '@metalet/utxo-wallet-service'
 import { AssetLogo, Divider, FlexBox, FeeRateSelector, Button, LoadingText, MVCFeeRateSelector, DOGEFeeRateSelector } from '@/components'
 import { Drawer, DrawerClose, DrawerContent, DrawerFooter, DrawerHeader } from '@/components/ui/drawer'
 import { sleep } from '@/lib/helpers'
@@ -58,10 +64,20 @@ if (symbol.value === 'DOGE') {
 }
 
 // amount
-const amount = ref<number>()
+const amount = ref<string | number>()
+const isMaxMode = ref(false)
+const isMaxLoading = ref(false)
+
 const amountInSats = computed(() => {
-  if (amount.value) {
-    return new Decimal(amount.value).mul(10 ** asset.value.decimal)
+  if (amount.value !== undefined && amount.value !== null && amount.value !== '') {
+    try {
+      const dec = new Decimal(amount.value)
+      if (dec.isFinite() && dec.gt(0)) {
+        return dec.mul(10 ** asset.value.decimal)
+      }
+    } catch {
+      return new Decimal(0)
+    }
   }
   return new Decimal(0)
 })
@@ -79,16 +95,134 @@ const balance = computed(() => {
   }
 })
 
+// BTC safe spendable UTXOs (excludes <1000 sat carriers, inscriptions, BRC20/Runes/Pins, and explicit MRC20 outpoints)
+const safeBtcUtxosEnabled = computed(() => asset.value?.chain === 'btc' && !!address.value)
+const {
+  data: safeBtcUtxos,
+  refetch: refetchSafeBtcUtxos,
+} = useSafeSpendableBtcUtxosQuery(address, {
+  needRawTx: false,
+  useUnconfirmed: true,
+  enabled: safeBtcUtxosEnabled,
+})
+
+const btcMaxEstimate = computed(() => {
+  if (
+    asset.value?.chain !== 'btc' ||
+    !currentBTCWallet.value ||
+    !currentRateFee.value ||
+    currentRateFee.value <= 0 ||
+    !safeBtcUtxos.value
+  ) {
+    return undefined
+  }
+  return calculateMaxSendableBtc({
+    utxos: safeBtcUtxos.value,
+    scriptType: currentBTCWallet.value.getScriptType(),
+    feeRate: currentRateFee.value,
+    recipientAddress: recipient.value,
+    network: currentBTCWallet.value.getNetwork(),
+  })
+})
+
+const maxInputValue = computed(() => {
+  if (asset.value?.chain === 'btc') {
+    if (btcMaxEstimate.value !== undefined) {
+      return new Decimal(btcMaxEstimate.value.maxSendableSats).div(1e8).toNumber()
+    }
+    return undefined
+  }
+  if (balanceData.value?.confirmed !== undefined) {
+    return new Decimal(balanceData.value.confirmed).div(10 ** asset.value.decimal).toNumber()
+  }
+  return undefined
+})
+
+const onAmountManualInput = () => {
+  isMaxMode.value = false
+}
+
+const handleFillMaxBtc = async () => {
+  if (asset.value?.chain !== 'btc' || isMaxLoading.value) return
+  if (!currentRateFee.value || currentRateFee.value <= 0) {
+    transactionResult.value = {
+      status: 'warning',
+      message: 'Please select fee rate.',
+    }
+    isOpenResultModal.value = true
+    return
+  }
+  if (!currentBTCWallet.value) {
+    transactionResult.value = {
+      status: 'warning',
+      message: 'BTC wallet is not ready.',
+    }
+    isOpenResultModal.value = true
+    return
+  }
+
+  isMaxLoading.value = true
+  try {
+    const res = await refetchSafeBtcUtxos()
+    if (res.error && !safeBtcUtxos.value) {
+      throw res.error
+    }
+    const utxos = res.data ?? safeBtcUtxos.value ?? []
+    const maxResult = calculateMaxSendableBtc({
+      utxos,
+      scriptType: currentBTCWallet.value.getScriptType(),
+      feeRate: currentRateFee.value,
+      recipientAddress: recipient.value,
+      network: currentBTCWallet.value.getNetwork(),
+    })
+
+    if (maxResult.maxSendableSats < MIN_BTC_SEND_AMOUNT_SATS) {
+      isMaxMode.value = false
+      transactionResult.value = {
+        status: 'warning',
+        message: 'Insufficient available balance to cover minimum transfer amount (0.00001 BTC) and network fee.',
+      }
+      isOpenResultModal.value = true
+      return
+    }
+
+    isMaxMode.value = true
+    amount.value = formatSatsToBtcString(maxResult.maxSendableSats)
+  } catch (err) {
+    console.error('Error calculating max BTC transfer amount:', err)
+    transactionResult.value = {
+      status: 'failed',
+      message: err instanceof Error ? err.message : String(err),
+    }
+    isOpenResultModal.value = true
+  } finally {
+    isMaxLoading.value = false
+  }
+}
+
+// Keep max amount synced when user changes fee rate or recipient address while in Max mode
+watch(btcMaxEstimate, (estimate) => {
+  if (!isMaxMode.value || asset.value?.chain !== 'btc') return
+  if (estimate && estimate.maxSendableSats >= MIN_BTC_SEND_AMOUNT_SATS) {
+    amount.value = formatSatsToBtcString(estimate.maxSendableSats)
+  } else if (currentRateFee.value && currentRateFee.value > 0 && safeBtcUtxos.value) {
+    isMaxMode.value = false
+    amount.value = undefined
+  }
+})
+
 // btn disabled
 const btnDisabled = computed(() => {
   return (
-    !recipient.value || !amount.value || operationLock.value || ((asset.value.chain === 'btc' || asset.value.chain === 'doge') && !currentRateFee.value)
+    !recipient.value ||
+    amountInSats.value.lte(0) ||
+    operationLock.value ||
+    ((asset.value.chain === 'btc' || asset.value.chain === 'doge') && (!currentRateFee.value || currentRateFee.value <= 0))
   )
 })
 
 const popConfirm = async (retryTimes = 0) => {
-  operationLock.value = true
-  if (!recipient.value) {
+  if (!recipient.value?.trim()) {
     transactionResult.value = {
       status: 'warning',
       message: "Please input recipient's address.",
@@ -96,7 +230,7 @@ const popConfirm = async (retryTimes = 0) => {
     isOpenResultModal.value = true
     return
   }
-  if (!amount.value) {
+  if (amount.value === undefined || amount.value === null || amount.value === '' || amountInSats.value.lte(0)) {
     transactionResult.value = {
       status: 'warning',
       message: 'Please enter the amount.',
@@ -104,23 +238,7 @@ const popConfirm = async (retryTimes = 0) => {
     isOpenResultModal.value = true
     return
   }
-  if ((asset.value.chain === 'btc' || asset.value.chain === 'doge') && !currentRateFee.value) {
-    transactionResult.value = {
-      status: 'warning',
-      message: 'Please enter the current fee rate.',
-    }
-    isOpenResultModal.value = true
-    return
-  }
-  if (!amountInSats.value) {
-    transactionResult.value = {
-      status: 'warning',
-      message: 'Please enter the amount.',
-    }
-    isOpenResultModal.value = true
-    return
-  }
-  if (!currentRateFee.value && (asset.value.chain === 'btc' || asset.value.chain === 'doge')) {
+  if ((asset.value.chain === 'btc' || asset.value.chain === 'doge') && (!currentRateFee.value || currentRateFee.value <= 0)) {
     transactionResult.value = {
       status: 'warning',
       message: 'Please select fee rate.',
@@ -129,7 +247,7 @@ const popConfirm = async (retryTimes = 0) => {
     return
   }
   // <1000 聪的输出会被钱包侧的铭文载体保护规则冻结，收款方将无法花费；1000 聪整可转
-  if (asset.value.chain === 'btc' && amountInSats.value.lt(1000)) {
+  if (asset.value.chain === 'btc' && amountInSats.value.lt(MIN_BTC_SEND_AMOUNT_SATS)) {
     transactionResult.value = {
       status: 'warning',
       message: 'Minimum amount is 0.00001 BTC (1000 sats).',
@@ -137,6 +255,16 @@ const popConfirm = async (retryTimes = 0) => {
     isOpenResultModal.value = true
     return
   }
+  if (asset.value.chain === 'btc' && !amountInSats.value.isInteger()) {
+    transactionResult.value = {
+      status: 'warning',
+      message: 'BTC amount cannot have more than 8 decimal places.',
+    }
+    isOpenResultModal.value = true
+    return
+  }
+
+  operationLock.value = true
   if (symbol.value === 'BTC') {
     if (address.value !== currentBTCWallet.value!.getAddress()) {
       transactionResult.value = {
@@ -149,11 +277,18 @@ const popConfirm = async (retryTimes = 0) => {
     }
     try {
       const needRawTx = currentBTCWallet.value!.getScriptType() === ScriptType.P2PKH
-      const utxos = await getBtcUtxos(address.value, needRawTx, true)
+      const utxos = await getSafeSpendableBtcUtxos(address.value, needRawTx, true)
 
-      // 余额预检查需包含手续费：可花费 UTXO 总额必须覆盖 金额+费用
-      const utxoTotal = utxos.reduce((acc, utxo) => acc + utxo.satoshis, 0)
-      if (amountInSats.value.gt(utxoTotal)) {
+      const maxResult = calculateMaxSendableBtc({
+        utxos,
+        scriptType: currentBTCWallet.value!.getScriptType(),
+        feeRate: currentRateFee.value!,
+        recipientAddress: recipient.value.trim(),
+        network: currentBTCWallet.value!.getNetwork(),
+      })
+
+      // 余额预检查需包含手续费：可花费安全 UTXO 总额必须覆盖 金额+矿工费
+      if (amountInSats.value.gt(maxResult.maxSendableSats)) {
         transactionResult.value = {
           status: 'warning',
           message: 'Insufficient balance (including fee).',
@@ -163,10 +298,12 @@ const popConfirm = async (retryTimes = 0) => {
         return
       }
 
-      const { fee, rawTx } = currentBTCWallet.value!.signTx(SignType.SEND, {
+      const { fee, rawTx } = buildAndSignBtcSendTx({
+        wallet: currentBTCWallet.value!,
         utxos,
+        recipient: recipient.value.trim(),
+        amountSats: amountInSats.value.toNumber(),
         feeRate: currentRateFee.value!,
-        outputs: [{ address: recipient.value.trim(), satoshis: amountInSats.value.toNumber() }],
       })
       cost.value = amountInSats.value.add(fee).toNumber()
       txHex.value = rawTx
@@ -176,7 +313,7 @@ const popConfirm = async (retryTimes = 0) => {
       console.error('Error in BTC transaction:', error)
       transactionResult.value = {
         status: 'failed',
-        message: error as string,
+        message: error instanceof Error ? error.message : String(error),
       }
       isOpenResultModal.value = true
     } finally {
@@ -262,7 +399,7 @@ const popConfirm = async (retryTimes = 0) => {
 }
 
 watch(amountInSats, (newAmountInSats) => {
-  if (balance.value && newAmountInSats && newAmountInSats.gt(balance.value || 0)) {
+  if (balanceData.value?.total && newAmountInSats && newAmountInSats.gt(balanceData.value.total)) {
     error.value = new Error('Insufficient balance')
   } else {
     error.value = undefined
@@ -357,6 +494,11 @@ async function send() {
   queryClient.invalidateQueries({
     queryKey: ['balance', { address: address.value, symbol: symbol.value }],
   })
+  if (asset.value.chain === 'btc') {
+    queryClient.invalidateQueries({
+      queryKey: ['safeBtcUtxos', { address: address.value }],
+    })
+  }
   router.replace({
     name: 'SendSuccess',
     params: {
@@ -396,15 +538,43 @@ async function send() {
         <div class="flex items-center justify-between">
           <span>{{ $t('Common.Amount') }}</span>
           <span class="text-gray-primary text-xs">
-            <span>Max:</span>
-            <span v-if="balance !== undefined">
+            <span>{{ $t('Common.Max') }}:</span>
+            <span v-if="asset.chain === 'btc'">
+              <span v-if="btcMaxEstimate !== undefined">
+                {{ prettifyBalanceFixed(btcMaxEstimate.maxSendableSats, symbol, asset.decimal) }}
+              </span>
+              <span v-else>--</span>
+            </span>
+            <span v-else-if="balance !== undefined">
               {{ prettifyBalanceFixed(balanceData?.total.toNumber() || 0, symbol, asset.decimal) }}
             </span>
             <span v-else>--</span>
           </span>
         </div>
-        <input min="0" type="number" step="0.00001" v-model="amount" :max="Number(balanceData?.confirmed || 0)"
-          class="mt-2 w-full rounded-lg p-3 text-xs border border-gray-soft focus:border-blue-primary focus:outline-none" />
+        <div class="relative mt-2 flex items-center">
+          <input
+            min="0"
+            type="number"
+            :step="asset.chain === 'btc' ? '0.00000001' : '0.00001'"
+            v-model="amount"
+            :max="maxInputValue"
+            @input="onAmountManualInput"
+            :class="[
+              'w-full rounded-lg p-3 text-xs border border-gray-soft focus:border-blue-primary focus:outline-none',
+              asset.chain === 'btc' ? 'pr-16' : '',
+            ]"
+          />
+          <button
+            v-if="asset.chain === 'btc'"
+            type="button"
+            @click="handleFillMaxBtc"
+            :disabled="isMaxLoading"
+            class="absolute right-2 px-2.5 py-1 rounded text-xs font-medium text-blue-primary hover:bg-blue-primary/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            <LoadingIcon v-if="isMaxLoading" class="w-3.5 h-3.5" />
+            <span v-else>{{ $t('Common.Max') }}</span>
+          </button>
+        </div>
       </div>
       <div class="flex flex-col w-full gap-2" v-if="asset.chain === 'btc' || asset.chain === 'doge'">
         <!-- <div class="flex items-center justify-between w-full">

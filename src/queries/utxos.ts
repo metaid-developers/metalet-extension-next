@@ -5,6 +5,7 @@ import { Ref, ComputedRef } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { fetchBtcTxHex } from '@/queries/transaction'
 import { mempoolApi, metaletApiV3, metaletApiV4 } from './request'
+import { filterSpendableBtcUtxos, outpointKey } from '@/lib/btc-send'
 
 export interface UTXO {
   txId: string
@@ -12,6 +13,20 @@ export interface UTXO {
   satoshis: number
   confirmed: boolean
   rawTx?: string
+  inscriptions?: { id: string; num: number }[] | null
+  runes?:
+    | {
+        amount: string
+        runeId: string
+        rune: string
+        spacedRune: string
+        symbol: string
+        divisibility: number
+      }[]
+    | null
+  mrc20s?: unknown[]
+  atomicals?: unknown[]
+  pins?: unknown[]
 }
 
 export interface RunesUtxo extends UTXO {
@@ -129,9 +144,9 @@ export async function getBtcUtxos(address: string, needRawTx = false, useUnconfi
       unconfirmed: '1',
     })) || []
 
-  // <1000 sat 的小额 UTXO 可能是 MRC20/Pin 铭文载体（546 sat），不可作为普通 BTC 花费；
-  // 服务端对未确认载体的铭文标记有窗口期，客户端按金额兜底（与服务端 btcMinSpendableSatoshi、Metalet-APP 同一规则）
-  utxos = utxos.filter((utxo) => utxo.satoshis >= 1000)
+  // <1000 sat 的小额 UTXO 可能是 MRC20/Pin/BRC20 铭文载体（546 sat），以及带铭刻/资产标记的 UTXO 均不可作为普通 BTC 花费；
+  // 服务端对未确认载体的铭文标记有窗口期，客户端按金额与资产标记兜底（与服务端 btcMinSpendableSatoshi、Metalet-APP 同一规则）
+  utxos = filterSpendableBtcUtxos(utxos)
 
   if (!useUnconfirmed) {
     utxos = utxos.filter((utxo) => utxo.confirmed)
@@ -154,6 +169,114 @@ export async function getBtcUtxos(address: string, needRawTx = false, useUnconfi
 export async function getAllBtcUtxos(address: string): Promise<UTXO[]> {
   const net = getNet()
   return (await metaletApiV3<UTXO[]>('/address/btc-utxo').get({ net, address, unconfirmed: '1' })) || []
+}
+
+const MRC20_BALANCE_PAGE_SIZE = 100
+const MRC20_UTXO_PAGE_SIZE = 50
+
+export async function fetchProtectedMrc20Outpoints(address: string): Promise<Set<string>> {
+  const net = getNet()
+  const protectedOutpoints = new Set<string>()
+
+  try {
+    const tickIds: string[] = []
+    let balanceCursor = 0
+    while (true) {
+      const balanceResp = await metaletApiV3<{
+        total?: number
+        list?: Array<{ mrc20Id?: string }>
+      }>('/mrc20/address/balance-list', { withCredential: false }).get({
+        net,
+        address,
+        cursor: String(balanceCursor),
+        size: String(MRC20_BALANCE_PAGE_SIZE),
+        source: 'mrc20-v2',
+      })
+      const items = balanceResp?.list || []
+      for (const item of items) {
+        if (item?.mrc20Id) {
+          tickIds.push(item.mrc20Id)
+        }
+      }
+      balanceCursor += items.length
+      if (items.length === 0 || (balanceResp?.total !== undefined && balanceCursor >= balanceResp.total) || items.length < MRC20_BALANCE_PAGE_SIZE) {
+        break
+      }
+    }
+
+    if (tickIds.length === 0) {
+      return protectedOutpoints
+    }
+
+    await Promise.all(
+      tickIds.map(async (tickId) => {
+        let utxoCursor = 0
+        while (true) {
+          const utxoResp = await metaletApiV3<{
+            total?: number
+            list?: Array<{
+              txId?: string
+              outputIndex?: number
+              mrc20s?: Array<{ txPoint?: string }>
+            }>
+          }>('/mrc20/address/utxo', { withCredential: false }).get({
+            net,
+            address,
+            tickId,
+            cursor: String(utxoCursor),
+            size: String(MRC20_UTXO_PAGE_SIZE),
+            source: 'mrc20-v2',
+          })
+          const utxoList = utxoResp?.list || []
+          for (const u of utxoList) {
+            if (u?.txId && typeof u.outputIndex === 'number') {
+              protectedOutpoints.add(outpointKey(u.txId, u.outputIndex))
+            }
+            if (Array.isArray(u?.mrc20s)) {
+              for (const m of u.mrc20s) {
+                if (typeof m?.txPoint === 'string' && m.txPoint.includes(':')) {
+                  const [txId, voutStr] = m.txPoint.split(':')
+                  const vout = Number(voutStr)
+                  if (txId && Number.isInteger(vout) && vout >= 0) {
+                    protectedOutpoints.add(outpointKey(txId, vout))
+                  }
+                }
+              }
+            }
+          }
+          utxoCursor += utxoList.length
+          if (utxoList.length === 0 || (utxoResp?.total !== undefined && utxoCursor >= utxoResp.total) || utxoList.length < MRC20_UTXO_PAGE_SIZE) {
+            break
+          }
+        }
+      })
+    )
+  } catch (err) {
+    console.warn('Failed to fetch MRC20 protected outpoints, falling back to <1000 sat & inscription filters:', err)
+  }
+
+  return protectedOutpoints
+}
+
+export async function getSafeSpendableBtcUtxos(
+  address: string,
+  needRawTx = false,
+  useUnconfirmed = true
+): Promise<UTXO[]> {
+  const [baseUtxos, protectedMrc20Outpoints] = await Promise.all([
+    getBtcUtxos(address, false, useUnconfirmed),
+    fetchProtectedMrc20Outpoints(address),
+  ])
+
+  const safeUtxos = filterSpendableBtcUtxos(baseUtxos, protectedMrc20Outpoints)
+
+  if (needRawTx) {
+    for (const utxo of safeUtxos) {
+      utxo.rawTx = await fetchBtcTxHex(utxo.txId, { withCredential: false })
+    }
+  }
+
+  return safeUtxos
 }
 
 export async function getMRC20Utxos(address: string, mrc20TickId: string, needRawTx = false): Promise<MRC20UTXO[]> {
@@ -267,6 +390,27 @@ export const useBTCUtxosQuery = (
     queryKey: ['BTC Balance', { address }],
     queryFn: () => {
       return getBtcUtxos(
+        address.value,
+        options?.needRawTx === undefined ? false : options?.needRawTx,
+        options?.useUnconfirmed === undefined ? true : options?.useUnconfirmed
+      )
+    },
+    ...options,
+  })
+}
+
+export const useSafeSpendableBtcUtxosQuery = (
+  address: Ref<string>,
+  options?: {
+    needRawTx?: boolean
+    useUnconfirmed?: boolean
+    enabled: ComputedRef<boolean>
+  }
+) => {
+  return useQuery({
+    queryKey: ['safeBtcUtxos', { address }],
+    queryFn: () => {
+      return getSafeSpendableBtcUtxos(
         address.value,
         options?.needRawTx === undefined ? false : options?.needRawTx,
         options?.useUnconfirmed === undefined ? true : options?.useUnconfirmed
