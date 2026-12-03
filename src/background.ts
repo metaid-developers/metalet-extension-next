@@ -14,6 +14,7 @@ import { getCurrentWalletId, hasWallets, getCurrentWallet } from './lib/wallet'
 import useStorage from './lib/storage'
 import { PASSWORD_TEMP_KEY } from './lib/storage/key'
 import { EnabledAutoPaymentKey } from './lib/actions/auto-payment'
+import { clearAuthorizeParams, persistAuthorizeParams } from './lib/authorize-payload'
 
 // const browser = window.browser as typeof chromex
 
@@ -58,11 +59,15 @@ function getSenderHost(sender: browser.Runtime.MessageSender): string | undefine
 }
 
 // 记录待处理的授权弹窗，window 关闭时统一回发 canceled（单一监听器，避免泄漏）
-const pendingAuthorizePopups = new Map<number, { nonce: string; host: string; actionName: string; tabId?: number }>()
+const pendingAuthorizePopups = new Map<
+  number,
+  { nonce: string; host: string; actionName: string; tabId?: number; payloadKey?: string }
+>()
 browser.windows.onRemoved.addListener(async (windowId) => {
   const pending = pendingAuthorizePopups.get(windowId)
   if (!pending) return
   pendingAuthorizePopups.delete(windowId)
+  await clearAuthorizeParams(pending.payloadKey)
   if (!pending.tabId) return
   try {
     await browser.tabs.sendMessage(pending.tabId, {
@@ -214,12 +219,18 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
       const icon = sender.tab?.favIconUrl || msg.icon || ''
       const rawUrl = 'popup.html#authorize'
       // 拼接授权页的参数（host 为发送方真实 origin，不可信 msg.host）
+      // 大体积交易载荷（如 MRC721 合约交易 txHex / scriptHex）通过 session storage 传递，避免 URL 长度限制
+      const { inlineParams, payloadKey } = await persistAuthorizeParams(msg.nonce, msg.params)
       const params = new URLSearchParams()
       params.append('host', host)
       params.append('icon', icon)
       params.append('actionName', actionName)
       params.append('nonce', msg.nonce)
-      params.append('params', JSON.stringify(msg.params))
+      if (payloadKey) {
+        params.append('payloadKey', payloadKey)
+      } else {
+        params.append('params', inlineParams ?? '{}')
+      }
 
       // 在弹窗创建前，先存储发起请求的tab id
       if (sender.tab?.id) {
@@ -238,6 +249,7 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
           (tab.url?.includes(`params=%22${msg.params}%22`) || false)
       })
       if (isClose) {
+        await clearAuthorizeParams(payloadKey)
         return
       }
 
@@ -257,12 +269,13 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
       })
 
       if (popupWindow.id) {
-        // 用户关闭弹窗时向发起请求的 tab 回发 canceled
+        // 用户关闭弹窗时向发起请求的 tab 回发 canceled 并清理 session 载荷
         pendingAuthorizePopups.set(popupWindow.id, {
           nonce: msg.nonce,
           host: host,
           actionName: actionName,
           tabId: sender.tab?.id,
+          payloadKey,
         })
       }
 

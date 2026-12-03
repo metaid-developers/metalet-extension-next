@@ -11,7 +11,8 @@ import { UTXO, getInscriptionUtxo } from '@/queries/utxos'
 import { useChainWalletsStore } from '@/stores/ChainWalletsStore'
 import { prettifyBalanceFixed, shortestAddress } from '@/lib/formatters'
 import TransactionResultModal, { type TransactionResult } from '../wallet/components/TransactionResultModal.vue'
-import { ScriptType, SignType } from '@metalet/utxo-wallet-service'
+import { Chain, ScriptType, SignType } from '@metalet/utxo-wallet-service'
+import ChainBadge from '@/components/ChainBadge.vue'
 import MetaPin from '@/pages/wallet/components/MetaID/MetaPin.vue'
 
 const route = useRoute()
@@ -187,7 +188,10 @@ operationLock.value = false
         <Divider />
 
         <div class="space-y-2">
-          <div class="text-sm font-medium">{{ $t('Common.Address') }}</div>
+          <div class="flex items-center justify-between">
+            <div class="text-sm font-medium">{{ $t('Common.Address') }}</div>
+            <ChainBadge :chain="Chain.BTC" size="xs" />
+          </div>
           <textarea
             v-model="recipient"
             placeholder="Recipient's address"
@@ -224,6 +228,10 @@ operationLock.value = false
           />
         </div>
         <div class="space-y-5">
+          <div class="flex items-center justify-between">
+            <span>{{ $t('Common.Network') }}</span>
+            <ChainBadge :chain="Chain.BTC" size="sm" />
+          </div>
           <div class="flex items-center justify-between">
             <span>{{ $t('Common.From') }}</span>
             <span class="flex items-center gap-x-2">

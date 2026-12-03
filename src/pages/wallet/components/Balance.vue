@@ -1,10 +1,7 @@
 <script lang="ts" setup>
-import { IS_DEV } from '@/data/config'
 import { useRouter } from 'vue-router'
 import { totalBalance } from '@/lib/balance'
-import SwapIcon from '@/assets/icons-v3/swap.svg'
 import { Chain } from '@metalet/utxo-wallet-service'
-import BridgeIcon from '@/assets/icons-v3/bridge.svg'
 import NetworkIcon from '@/assets/icons-v3/network.svg'
 import ArrowUpIcon from '@/assets/icons-v3/arrow-up.svg'
 import { network, getServiceNetwork } from '@/lib/network'
@@ -46,7 +43,7 @@ async function toSelectAsset(purpose: 'receive' | 'send') {
       </div>
     </div>
 
-    <div class="text-black-secondary flex justify-between mt-6 text-ss">
+    <div class="text-black-secondary flex justify-center gap-x-12 mt-6 text-ss">
       <div
         @click="toSelectAsset('send')"
         class="cursor-pointer flex flex-col items-center gap-y-[11px] hover:text-blue-primary"
@@ -68,42 +65,6 @@ async function toSelectAsset(purpose: 'receive' | 'send') {
           <ArrowDownIcon class="w-4" />
         </div>
         <span>{{ $t('Common.Receive') }}</span>
-      </div>
-      <a
-        v-if="!IS_DEV"
-        target="_blank"
-        :href="network === 'testnet' ? 'https://testnet.orders.exchange/swap' : 'https://app.orders.exchange/swap'"
-        class="cursor-pointer flex flex-col items-center gap-y-[11px] hover:text-blue-primary"
-      >
-        <div
-          class="w-12 h-12 text-white flex items-center justify-center rounded-full bg-gradient-to-b from-blue-primary to-[#69DFF7] hover:to-blue-primary"
-        >
-          <SwapIcon class="w-4" />
-        </div>
-        <span>{{ $t('Common.Swap') }}</span>
-      </a>
-      <div
-        v-else
-        class="cursor-pointer flex flex-col items-center gap-y-[11px] hover:text-blue-primary"
-        @click="$router.push('/wallet/swap')"
-      >
-        <div
-          class="w-12 h-12 text-white flex items-center justify-center rounded-full bg-gradient-to-b from-blue-primary to-[#69DFF7] hover:to-blue-primary"
-        >
-          <SwapIcon class="w-4" />
-        </div>
-        <span>{{ $t('Common.Swap') }}</span>
-      </div>
-      <div
-        class="cursor-pointer flex flex-col items-center gap-y-[11px] hover:text-blue-primary"
-        @click="$router.push('/wallet/bridge')"
-      >
-        <div
-          class="w-12 h-12 text-white flex items-center justify-center rounded-full bg-gradient-to-b from-blue-primary to-[#69DFF7] hover:to-blue-primary"
-        >
-          <BridgeIcon />
-        </div>
-        <span>{{ $t('Common.Bridge') }}</span>
       </div>
     </div>
   </div>

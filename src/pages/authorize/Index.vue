@@ -2,8 +2,9 @@
 import Pay from './Pay.vue'
 import Merge from './Merge.vue'
 import Connect from './Connect.vue'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { toTx } from '@/lib/helpers'
+import { clearAuthorizeParams, loadAuthorizeParams } from '@/lib/authorize-payload'
 import Inscribe from './Inscribe.vue'
 import DogeInscribe from './DogeInscribe.vue'
 import CreatePin from './CreatePin.vue'
@@ -43,7 +44,8 @@ import OmniConnect from './OmniConnect.vue'
 
 // 从query中获取数据
 const route = useRoute()
-const { host, actionName, nonce, tabId, icon } = route.query
+const { host, actionName, nonce, tabId, icon, payloadKey } = route.query
+const payloadKeyStr = typeof payloadKey === 'string' ? payloadKey : undefined
 
 const logo = computed(() => {
   if (icon) return icon as string
@@ -56,13 +58,25 @@ const action = actions[actionName as ActionType]
 
 // 防止 params 非法 JSON 或未知 actionName 导致页面渲染/点击异常
 const isSupportedAction = !!action && typeof action.process === 'function'
-const params: any = (() => {
-  try {
-    return JSON.parse(route.query.params as string)
-  } catch (e) {
-    return {}
+const params = ref<any>(
+  !payloadKeyStr && typeof route.query.params === 'string'
+    ? (() => {
+        try {
+          return JSON.parse(route.query.params as string)
+        } catch (e) {
+          return {}
+        }
+      })()
+    : {}
+)
+const paramsReady = ref(!payloadKeyStr)
+
+onMounted(async () => {
+  if (payloadKeyStr) {
+    params.value = await loadAuthorizeParams(route.query)
+    paramsReady.value = true
   }
-})()
+})
 
 const exit = () => {
   if (!DEBUG) {
@@ -97,19 +111,20 @@ const sendResponseToTab = async (res: any) => {
 }
 
 const runAction = async () => {
-  if (!isSupportedAction || running.value) return
+  if (!isSupportedAction || !paramsReady.value || running.value) return
   running.value = true
 
   const process = action.process
+  const actionParams = params.value
 
   let processRes: any = null
 
   try {
     if (actionName === 'Connect') {
-      params.logo = logo.value
-      processRes = await process(params, host as string)
+      actionParams.logo = logo.value
+      processRes = await process(actionParams, host as string)
     } else {
-      processRes = await process(params, host as string)
+      processRes = await process(actionParams, host as string)
     }
 
     if (processRes?.txids?.length) {
@@ -123,6 +138,7 @@ const runAction = async () => {
   } finally {
     running.value = false
     isFinished.value = true
+    await clearAuthorizeParams(payloadKeyStr)
   }
 
   await sendResponseToTab(processRes)
@@ -133,6 +149,7 @@ const runAction = async () => {
 }
 
 const cancelAction = async () => {
+  await clearAuthorizeParams(payloadKeyStr)
   await sendResponseToTab({ status: 'canceled' })
   exit()
 }
@@ -184,6 +201,8 @@ const cancelAction = async () => {
 
     <!-- details -->
     <div class="my-4 grow self-stretch overflow-y-auto rounded-lg bg-gray-50 px-4 py-6 text-sm">
+      <div v-if="!paramsReady" class="py-8 text-center text-sm text-gray-500">Loading transaction...</div>
+      <template v-else>
       <TransferToken v-if="actionName === 'TokenTransfer'" :params="params" />
       <Transfer v-if="actionName === 'Transfer'" :params="params" />
       <Connect v-if="actionName === 'Connect' || actionName === 'ConnectBTC'" />
@@ -217,6 +236,7 @@ const cancelAction = async () => {
       <SignPartialTx v-if="actionName === 'SignPartialTx'" :params="params" />
       <OmniConnect v-if="actionName === 'OmniConnect'" />
       <div v-if="!isSupportedAction" class="text-sm text-red-500">Unsupported action: {{ actionName }}</div>
+      </template>
     </div>
 
     <!-- buttons -->
@@ -226,8 +246,8 @@ const cancelAction = async () => {
       </button>
       <button
         class="w-30 rounded-3xl py-4 text-ss"
-        :class="isSupportedAction && !running ? 'bg-blue-primary text-white' : 'bg-gray-300 text-gray-500'"
-        :disabled="!isSupportedAction || running"
+        :class="isSupportedAction && paramsReady && !running ? 'bg-blue-primary text-white' : 'bg-gray-300 text-gray-500'"
+        :disabled="!isSupportedAction || !paramsReady || running"
         @click="runAction"
       >
         {{ $t('Common.Confirm') }}

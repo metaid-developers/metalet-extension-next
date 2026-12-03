@@ -90,7 +90,8 @@ export function assertValidMvcTxVersion(tx: mvc.Transaction) {
 type ToSignTransaction = {
   txHex: string
 
-  scriptHex: string
+  scriptHex?: string
+  scryptHex?: string
   inputIndex: number
   inputIndexes?: number[]
   satoshis: number
@@ -100,12 +101,26 @@ type ToSignTransaction = {
   dataDependsOn?: number
 }
 export const signTransaction = async (
-  { txHex, scriptHex, inputIndex, satoshis, sigtype, path }: ToSignTransaction,
+  { txHex, scriptHex, scryptHex, inputIndex, satoshis, sigtype, path }: ToSignTransaction,
   returnsTransaction: boolean = false,
   options?: { password: string }
 ) => {
   const tx = new mvc.Transaction(txHex)
   assertValidMvcTxVersion(tx)
+
+  if (!Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex >= tx.inputs.length) {
+    throw new Error(`Invalid inputIndex ${inputIndex} for transaction with ${tx.inputs.length} input(s)`)
+  }
+
+  const resolvedScriptHex = String(scriptHex ?? scryptHex ?? '').trim()
+  if (!resolvedScriptHex) {
+    throw new Error('Missing scriptHex for MVC transaction signing')
+  }
+
+  const resolvedSatoshis = Number(satoshis)
+  if (!Number.isInteger(resolvedSatoshis) || resolvedSatoshis < 0) {
+    throw new Error(`Invalid satoshis amount ${satoshis} for MVC transaction signing`)
+  }
 
   const network = await getNetwork()
   const password = options?.password || (await getPassword())
@@ -125,8 +140,8 @@ export const signTransaction = async (
     tx,
     sigtype,
     inputIndex,
-    new mvc.Script(scriptHex),
-    new BN(satoshis)
+    new mvc.Script(resolvedScriptHex),
+    new BN(resolvedSatoshis)
   ).toString('hex')
 
   let sig = mvc.crypto.ECDSA.sign(Buffer.from(sighash, 'hex'), privateKey, 'little')
@@ -270,7 +285,16 @@ export const signTransactions = async (toSignTransactions: ToSignTransaction[]) 
         input.output = preTx.outputs[outputIndex]
       }
     }
-    const inputAddress = input.output ? input.output!.script.toAddress(network).toString() : myAddress
+    const resolvedScriptHex = String(scriptHex ?? toSign.scryptHex ?? '').trim()
+    let inputAddress = myAddress
+    if (input.output) {
+      try {
+        const parsedAddr = input.output.script.toAddress(network)
+        inputAddress = parsedAddr ? parsedAddr.toString() : ''
+      } catch {
+        inputAddress = ''
+      }
+    }
 
     // Only sign if the input address matches our address
     if (inputAddress === myAddress) {
@@ -285,7 +309,7 @@ export const signTransactions = async (toSignTransactions: ToSignTransaction[]) 
         privateKey,
         sigtype,
         inputIndex,
-        new mvc.Script(scriptHex),
+        new mvc.Script(resolvedScriptHex),
         new BN(satoshis)
       )
       const signatureScript = mvc.Script.buildPublicKeyHashIn(publicKey, signature, sigtype)
