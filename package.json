@@ -1,7 +1,7 @@
 {
   "name": "metalet",
   "private": true,
-  "version": "3.5.0",
+  "version": "3.5.1",
   "type": "module",
   "resolutions": {
     "elliptic": "^6.6.1"
@@ -26,7 +26,11 @@
     "bwim": "export NODE_OPTIONS=--max-old-space-size=6144 && yarn build:inject --watch",
     "bwbm": "export NODE_OPTIONS=--max-old-space-size=6144 && yarn build:bg --watch",
     "bwww": "set NODE_OPTIONS=--max-old-space-size=4096 && yarn build:web --watch",
-    "bwwm": "export NODE_OPTIONS=--max-old-space-size=6144 && yarn build:web --watch"
+    "bwwm": "export NODE_OPTIONS=--max-old-space-size=6144 && yarn build:web --watch",
+    "pack:cws": "node scripts/pack-extension.mjs",
+    "cws:status": "node scripts/publish-cws.mjs --status",
+    "cws:upload": "node scripts/publish-cws.mjs --upload-only",
+    "cws:publish": "node scripts/publish-cws.mjs"
   },
   "dependencies": {
     "@bitcoinerlab/secp256k1": "^1.2.0",

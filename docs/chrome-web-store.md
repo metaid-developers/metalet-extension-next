@@ -1,7 +1,7 @@
-# Chrome Web Store 发布材料（Metalet 3.5.0）
+# Chrome Web Store 发布材料（Metalet 3.5.1）
 
-> 新开发者账号重新发布，复用扩展 ID `lbjapbcmmceacocpimbpbidpgmlmoaao`（manifest 已内置 key）。
-> 上传包：`metalet-3.5.0.zip`（由 `dist/` 打包，manifest 位于 zip 根）。
+> 扩展 ID：`lbjapbcmmceacocpimbpbidpgmlmoaao`（manifest 已内置 key）。
+> 上传包：`metalet-3.5.1.zip`（由 `yarn bm && yarn pack:cws` 从 `dist/` 打包，manifest 位于 zip 根）。
 
 ## 1. 商店基本信息
 
@@ -100,16 +100,56 @@ data stays with you.
 ## 6. 审核自查清单
 
 - [x] manifest 内置 key → ID 与老版一致（老用户自动升级）
-- [x] 版本 3.5.0 ≥ 老版任意已发布版本
-- [ ] 新开发者账号注册（$5 注册费）+ 邮箱验证
-- [ ] 上传 metalet-3.5.0.zip
-- [ ] 填写商店信息（上文 1/2/3/4）+ 隐私政策 URL（第 5 节需先托管）
-- [ ] 截图（1280×800 或 640×400，建议 3-5 张：主界面/资产页/转账页/授权弹窗/设置页）
-- [ ] 小图标 128×128（repo 已有 logo128.png）
-- [ ] 提交审核（钱包类目审核通常较久，做好 1-2 周预期；被拒则按反馈修改后重提）
+- [x] 版本 3.5.1 > 3.5.0（且未新增任何权限）
+- [x] 构建并通过全量测试与类型检查，打包 `metalet-3.5.1.zip`（manifest 位于 zip 根）
+- [ ] 上传 `metalet-3.5.1.zip` 并提交审核（支持开发者后台网页上传或下文第 8 节 API v2 命令行上传）
 
-## 7. 老用户升级说明（发布后公告用）
+## 7. v3.5.1 更新日志（Release Notes / 公告用）
 
-- 老版本用户将自动收到 3.5.0 更新，钱包数据（加密助记词、连接授权、设置）全部保留，无需任何操作
-- 安全增强：临时密码不再写盘（锁定/重启浏览器后需重新解锁）；dApp 小额自动支付（仅手续费、收款地址锁定为本人）改为默认关闭，如需使用请到 设置 → Small Payment Auto Approve 开启或重新授权
-- 建议：升级后检查一遍"已连接站点"列表，移除不再使用的站点
+### 中文
+- 新增完整 MVC 链 MRC721 NFT 支持：支持合集/藏品列表与详情查看、多 CDN 图片回退、`All / MVC / BTC` 链筛选、统一 BTC/MVC 链角标以及 MVC MRC721 链上转移（支持 `1 sat` UTXO 与 MVC v10 交易）。
+- 加固 MRC721 Web 市场（metaid.market）签名体验：超大合约载荷改由 `chrome.storage.session` 安全传递，授权弹窗支持原始 `txHex` / `scriptHex` 合约交易明细与 SigHash 预览。
+- 简化首页资产操作栏：隐藏 `Swap` 与 `Bridge`，居中显示 `Send` 与 `Receive`。
+- 优化 BTC 转账体验：新增精确 Max 最大额转出、保护非 BTC 资产 UTXO（铭文/符文/小额载体）并修复 BIP141 手续费估算与活动记录网络参数。
+
+### English
+- Full MVC-chain MRC721 NFT support: collection/item browsing, detail view, multi-CDN cover fallback, `All / MVC / BTC` chain filters, BTC/MVC chain badges, and MVC v10 on-chain transfer (including 1-sat UTXOs).
+- Hardened MRC721 web marketplace signing: `chrome.storage.session` handoff for large contract payloads and decoded raw `txHex` / `scriptHex` contract previews in authorize popups.
+- Simplified wallet balance header: removed `Swap` and `Bridge`, centered `Send` and `Receive`.
+- Improved BTC transfers: exact Max transfer calculation, protected UTXO filtering, BIP141 fee estimation fixes, and BTC activity network parameter fixes.
+
+## 8. Chrome Web Store API v2 命令行自动上传
+
+> 注意：Chrome Web Store API v1.1 已于 2026-10-15 停止支持，仓库内置脚本 `scripts/publish-cws.mjs` 直接对接 **Chrome Web Store API v2**，支持 **Service Account（推荐）** 和 **OAuth 2.0 Refresh Token** 两种鉴权方式。
+> 前提：扩展首次创建条目及填写 Store listing / Privacy 必须在 Developer Dashboard 完成，之后即可使用 API 上传与提交后续版本。
+
+### 8.1 配置本地凭据（不会被提交到 git）
+
+```bash
+cp .env.cws.example .env.cws.local
+```
+
+在 `.env.cws.local` 填入：
+1. `CWS_PUBLISHER_ID`：在 [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) → **Publisher → Settings** 中复制 Publisher ID。
+2. 鉴权二选一：
+   - **推荐（Service Account）**：在 Google Cloud Console 启用 **Chrome Web Store API** → 创建服务账号并下载 JSON 密钥 → 在 Developer Dashboard **Account → API access** 添加该服务账号邮箱 → 在 `.env.cws.local` 中设置 `CWS_SERVICE_ACCOUNT_KEY_PATH=/绝对路径/xxx.json`。
+   - **OAuth 2.0**：填写 `CWS_CLIENT_ID`、`CWS_CLIENT_SECRET`、`CWS_REFRESH_TOKEN`（scope：`https://www.googleapis.com/auth/chromewebstore`）。
+
+### 8.2 常用命令
+
+```bash
+# 1. 构建并打商店上传包（生成 metalet-3.5.1.zip）
+yarn bm && yarn pack:cws
+
+# 2. 校验本地配置与 zip 包（不发网络请求）
+node scripts/publish-cws.mjs --dry-run
+
+# 3. 查询当前商店与审核状态
+yarn cws:status
+
+# 4. 仅上传草稿包（暂不提审）
+yarn cws:upload
+
+# 5. 上传并提交审核（审核通过后自动发布；加 --staged 可改为过审后手动点发布）
+yarn cws:publish
+```

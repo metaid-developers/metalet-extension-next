@@ -35,5 +35,9 @@ public/content.js
 # Keep example file
 !.env.example
 
-# Store upload bundles
+# Store upload bundles & local CWS credentials
 metalet-*.zip
+.env.cws
+.env.cws.local
+!.env.cws.example
+*service-account*.json
